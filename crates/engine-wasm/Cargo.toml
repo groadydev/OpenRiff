@@ -1,0 +1,12 @@
+[package]
+name = "openriff-engine-wasm"
+description = "C ABI wrapper that runs the OpenRiff engine inside an AudioWorklet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+openriff-engine = { path = "../engine" }

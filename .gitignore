@@ -1,0 +1,6 @@
+/target
+node_modules
+dist
+apps/web/public/engine.wasm
+apps/desktop/gen
+*.log

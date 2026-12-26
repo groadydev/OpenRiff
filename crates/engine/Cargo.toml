@@ -1,0 +1,6 @@
+[package]
+name = "openriff-engine"
+description = "Shared OpenRiff audio engine: arrangement playback, mixing and rendering"
+version.workspace = true
+edition.workspace = true
+license.workspace = true

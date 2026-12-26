@@ -1,0 +1,16 @@
+[package]
+name = "openriff-desktop"
+description = "OpenRiff desktop app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+cpal = "0.18"
+openriff-engine = { path = "../../crates/engine" }
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", features = [] }

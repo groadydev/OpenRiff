@@ -1,0 +1,20 @@
+{
+  "name": "openriff",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "workspaces": [
+    "apps/web"
+  ],
+  "scripts": {
+    "wasm": "node scripts/build-wasm.mjs",
+    "dev": "npm run wasm && npm run dev -w apps/web",
+    "build": "npm run wasm && npm run build -w apps/web",
+    "desktop": "tauri dev",
+    "desktop:build": "tauri build",
+    "test": "cargo test --workspace && npm test -w apps/web"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}
