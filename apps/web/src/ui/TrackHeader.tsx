@@ -1,11 +1,12 @@
 import { memo } from 'react';
 import { instrumentInfo, isDrums } from '../model/instruments';
 import type { Track } from '../model/types';
+import { reverbAmount } from '../model/effects';
 import { studio, useStudio } from '../studio';
-import { Fader, Field, IconButton, Menu, Meter, PanKnob } from './common';
+import { Fader, Field, IconButton, Knob, Menu, Meter, PanKnob } from './common';
 import { Icon } from './icons';
 
-const kindIcon = (t: Track) => (t.kind === 'audio' ? 'mic' : isDrums(t) ? 'drums' : 'keys');
+const kindIcon = (t: Track) => (t.kind === 'audio' ? (t.source ? 'guitar' : 'mic') : isDrums(t) ? 'drums' : 'keys');
 
 export function TrackIcon({ track }: { track: Track }) {
   return (
@@ -32,6 +33,13 @@ export function TrackMenu({ track }: { track: Track }) {
       }}
     </Menu>
   );
+}
+
+/** Turns up the track's reverb without opening its effects. */
+export function ReverbKnob({ track }: { track: Track }) {
+  const amount = reverbAmount(track);
+  return <Knob caption="Reverb" label="Reverb" text={amount ? `${Math.round(amount * 100)}%` : 'Off'} min={0} value={amount}
+    onChange={(mix) => studio.setReverb(track.id, mix)} />;
 }
 
 export function MuteSolo({ track }: { track: Track }) {

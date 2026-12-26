@@ -1,3 +1,4 @@
+import { fromPreset, PRESETS } from './effects';
 import { isDrums } from './instruments';
 import { endBeat, newId } from './regions';
 import type { AudioRegion, Instrument, MidiRegion, Note, Project, Region, SampleData, Track, TrackKind } from './types';
@@ -21,6 +22,14 @@ export function newTrack(kind: TrackKind, project: Project, name?: string, instr
     color: TRACK_COLORS[project.tracks.length % TRACK_COLORS.length],
     volume: 1, pan: 0, muted: false, soloed: false,
   };
+}
+
+/** An audio track that starts out sounding like an amp. */
+export function newAmpTrack(source: 'guitar' | 'bass', project: Project): Track {
+  const preset = PRESETS.find((p) => p.id === `clean-${source}`)!;
+  const same = project.tracks.filter((t) => t.source === source).length + 1;
+  const name = `${source === 'guitar' ? 'Guitar' : 'Bass'} ${same}`;
+  return { ...newTrack('audio', project, name), source, effects: fromPreset(preset), preset: preset.id };
 }
 
 export const sampleSeconds = (s: SampleData) => s.channels[0].length / s.rate;

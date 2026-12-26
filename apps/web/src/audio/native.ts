@@ -95,8 +95,8 @@ export class NativeBackend implements AudioBackend {
   async openInput({ device, channel, keep }: InputOptions) {
     await invoke('audio_open_input', { device, channel, keep });
   }
-  setMonitor(gain: number) {
-    this.call('audio_set_monitor', { gain });
+  setMonitor(gain: number, track: number) {
+    this.call('audio_set_monitor', { gain, track });
   }
   async closeInput(): Promise<Take | null> {
     const bytes = await invoke<ArrayBuffer>('audio_close_input');

@@ -4,18 +4,23 @@
 //! of voices around a kind of [`Sound`]. Anything else that can play notes,
 //! such as a plugin, only has to implement the same trait.
 //!
+//! Real instruments and drums are recordings ([`sampler`]). Synthesizers are
+//! calculated as they play ([`synth`]).
+//!
 //! Nothing here allocates after [`create`], so it is safe on the audio thread.
 
 mod drums;
-mod modal;
-mod plucked;
+mod sampler;
 mod synth;
+
+pub(crate) use sampler::{Bank, Zone};
+use std::sync::Arc;
 
 pub(crate) const PADS: usize = drums::PADS;
 const VOICES: usize = 32;
 
 /// Which instrument a track uses, and how its knobs are set.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Patch {
     /// Numbered in `apps/web/src/model/instruments.ts`.
     pub id: u32,
@@ -26,6 +31,10 @@ pub(crate) struct Patch {
     pub octave: i32,
     /// Only drum kits use these.
     pub pads: [Pad; PADS],
+    /// Whether it plays recordings.
+    pub sampled: bool,
+    /// The recordings, once they are loaded.
+    pub bank: Option<Arc<Bank>>,
 }
 
 #[derive(Clone, Copy)]
@@ -45,7 +54,7 @@ impl Default for Pad {
 
 impl Default for Patch {
     fn default() -> Self {
-        Patch { id: 0, tone: 0.0, attack: 0.0, release: 0.0, octave: 0, pads: [Pad::default(); PADS] }
+        Patch { id: 0, tone: 0.0, attack: 0.0, release: 0.0, octave: 0, pads: [Pad::default(); PADS], sampled: false, bank: None }
     }
 }
 
@@ -74,11 +83,10 @@ pub(crate) trait Instrument: Send {
 }
 
 pub(crate) fn create(patch: &Patch, rate: f32) -> Box<dyn Instrument> {
-    match patch.id {
-        1..=3 | 15..=17 => Box::new(Poly::<modal::Modal>::new(patch, rate)),
-        4..=6 => Box::new(Poly::<plucked::Plucked>::new(patch, rate)),
-        100.. => Box::new(Poly::<drums::Drum>::new(patch, rate)),
-        _ => Box::new(Poly::<synth::Synth>::new(patch, rate)),
+    if patch.sampled {
+        Box::new(Poly::<sampler::Sampled>::new(patch, rate))
+    } else {
+        Box::new(Poly::<synth::Synth>::new(patch, rate))
     }
 }
 
@@ -119,13 +127,13 @@ const CHOKE_FRAMES: u32 = 400;
 
 impl<S: Sound> Poly<S> {
     fn new(patch: &Patch, rate: f32) -> Self {
-        Poly { patch: *patch, rate, rng: Rng(0x9e37_79b9), voices: Vec::with_capacity(VOICES) }
+        Poly { patch: patch.clone(), rate, rng: Rng(0x9e37_79b9), voices: Vec::with_capacity(VOICES) }
     }
 }
 
 impl<S: Sound> Instrument for Poly<S> {
     fn configure(&mut self, patch: &Patch) {
-        self.patch = *patch;
+        self.patch = patch.clone();
     }
 
     fn note_on(&mut self, pitch: u8, velocity: f32, delay: u32, length: Option<u32>) {

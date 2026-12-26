@@ -6,7 +6,7 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample as _, SampleFormat, SizedSample, Stream, StreamConfig};
 use openriff_engine::{Arrangement, Engine, Sample};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::Arc;
@@ -24,6 +24,7 @@ pub enum Command {
     Metronome(bool),
     NoteOn { track: u32, pitch: u8, velocity: f32 },
     NoteOff { track: u32, pitch: u8 },
+    InputTrack(u32),
 }
 
 /// What the audio callbacks report back.
@@ -47,7 +48,7 @@ impl Shared {
     }
 }
 
-/// Carries the input to the speakers, so singers can hear themselves.
+/// Carries the input to the engine, so singers can hear themselves.
 ///
 /// The input callback writes and the output callback reads. Neither waits for
 /// the other: if they get out of step, the reader jumps to the right distance.
@@ -104,11 +105,12 @@ struct MonitorReader {
 }
 
 impl MonitorReader {
-    fn add_to(&mut self, monitor: &Monitor, rate: f64, l: &mut [f32], r: &mut [f32]) {
+    /// Fills both buffers. Returns false, leaving them alone, if there's nothing to hear.
+    fn read(&mut self, monitor: &Monitor, rate: f64, l: &mut [f32], r: &mut [f32]) -> bool {
         let wanted = f32::from_bits(monitor.gain.load(Ordering::Relaxed));
         if wanted == 0.0 && self.gain < 1e-4 {
             self.gain = 0.0;
-            return;
+            return false;
         }
         let step = monitor.rate.load(Ordering::Relaxed) as f64 / rate;
         let written = monitor.written.load(Ordering::Acquire) as f64;
@@ -123,7 +125,7 @@ impl MonitorReader {
             // Nothing left to play. Stay silent until there's enough again.
             self.waiting = true;
             self.gain = 0.0;
-            return;
+            return false;
         }
         self.waiting = false;
         // The two clocks never quite agree. A tiny change of speed keeps them together.
@@ -132,10 +134,11 @@ impl MonitorReader {
             self.gain += (wanted - self.gain) * 0.002;
             let (a, b) = (monitor.frame(self.at as usize), monitor.frame(self.at as usize + 1));
             let t = self.at.fract() as f32;
-            *l += (a[0] + (b[0] - a[0]) * t) * self.gain;
-            *r += (a[1] + (b[1] - a[1]) * t) * self.gain;
+            *l = (a[0] + (b[0] - a[0]) * t) * self.gain;
+            *r = (a[1] + (b[1] - a[1]) * t) * self.gain;
             self.at += step;
         }
+        true
     }
 }
 
@@ -175,6 +178,8 @@ pub struct Audio {
     pub rate: f64,
     commands: Sender<Command>,
     samples: HashMap<u32, Arc<Sample>>,
+    /// The effects the engine has, or will have once its commands arrive.
+    effects: HashSet<(u32, u32)>,
     shared: Arc<Shared>,
     recorder: Option<Recorder>,
     _output: Stream,
@@ -218,7 +223,7 @@ impl Audio {
         output.play().map_err(|e| e.to_string())?;
         // Give the first callbacks a moment, so the delay is known.
         std::thread::sleep(std::time::Duration::from_millis(60));
-        Ok(Audio { rate, commands, samples: HashMap::new(), shared, recorder: None, _output: output })
+        Ok(Audio { rate, commands, samples: HashMap::new(), effects: HashSet::new(), shared, recorder: None, _output: output })
     }
 
     pub fn delay(&self) -> f64 {
@@ -238,9 +243,21 @@ impl Audio {
         self.samples.remove(&id);
     }
 
+    /// Builds an arrangement for `openriff_engine::render`.
     pub fn decode(&self, data: &[f64]) -> Result<Arrangement, String> {
-        Arrangement::decode(data, self.rate, |id| self.samples.get(&id).cloned())
+        self.decode_with(data, |_, _| false)
+    }
+
+    fn decode_with(&self, data: &[f64], running: impl Fn(u32, u32) -> bool) -> Result<Arrangement, String> {
+        Arrangement::decode(data, self.rate, |id| self.samples.get(&id).cloned(), running)
             .map_err(|e| format!("bad project data: {e:?}"))
+    }
+
+    pub fn set_arrangement(&mut self, data: &[f64]) -> Result<(), String> {
+        let next = self.decode_with(data, |track, effect| self.effects.contains(&(track, effect)))?;
+        self.effects = next.effect_ids().collect();
+        self.send(Command::Arrangement(Box::new(next)));
+        Ok(())
     }
 
     pub fn status(&mut self) -> Status {
@@ -410,14 +427,16 @@ impl Player {
                 Command::Metronome(on) => self.engine.set_metronome(on),
                 Command::NoteOn { track, pitch, velocity } => self.engine.note_on(track, pitch, velocity),
                 Command::NoteOff { track, pitch } => self.engine.note_off(track, pitch),
+                Command::InputTrack(track) => self.engine.set_input_track(Some(track)),
             }
         }
 
         let (mut l, mut r) = ([0f32; BLOCK], [0f32; BLOCK]);
         for part in out.chunks_mut(BLOCK * channels) {
             let n = part.len() / channels;
-            self.engine.process(&mut l[..n], &mut r[..n]);
-            self.monitor.add_to(&self.shared.monitor, self.rate, &mut l[..n], &mut r[..n]);
+            let (mut in_l, mut in_r) = ([0f32; BLOCK], [0f32; BLOCK]);
+            let live = self.monitor.read(&self.shared.monitor, self.rate, &mut in_l[..n], &mut in_r[..n]);
+            self.engine.process_with_input(&mut l[..n], &mut r[..n], live.then_some((&in_l[..n], &in_r[..n])));
             for (i, frame) in part.chunks_mut(channels).enumerate() {
                 if let [only] = frame {
                     *only = T::from_sample(((l[i] + r[i]) * 0.5).clamp(-1.0, 1.0));
@@ -508,7 +527,7 @@ mod tests {
                 sent += 441;
             }
             let (mut l, mut r) = ([0f32; 480], [0f32; 480]);
-            reader.add_to(&monitor, 48_000.0, &mut l, &mut r);
+            reader.read(&monitor, 48_000.0, &mut l, &mut r);
             assert_eq!(l, r);
             out.extend(l);
         }
@@ -523,8 +542,8 @@ mod tests {
 
         monitor.gain.store(0, Ordering::Relaxed);
         let (mut l, mut r) = ([0f32; 9600], [0f32; 9600]);
-        l.chunks_mut(480).zip(r.chunks_mut(480)).for_each(|(l, r)| reader.add_to(&monitor, 48_000.0, l, r));
-        assert_eq!(l[9599], 0.0);
+        let heard = l.chunks_mut(480).zip(r.chunks_mut(480)).map(|(l, r)| reader.read(&monitor, 48_000.0, l, r)).last();
+        assert_eq!(heard, Some(false));
     }
 
     /// Records the sound card's own output (Windows only) and checks that it
@@ -553,11 +572,10 @@ mod tests {
         audio.add_sample(1, Sample { rate: audio.rate, channels: vec![noise.clone()] });
         let song = [
             openriff_engine::VERSION, 120.0, 1.0, 4.0, 1.0, 1.0, // project
-            1.0, 0.0, 1.0, 0.0, 1.0, 1.0, // track
+            1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, // track
             1.0, 1.0, 0.5, 0.0, 0.5, 0.0, 1.0, 0.0, 0.0, // region at beat 1
         ];
-        let arrangement = audio.decode(&song).unwrap();
-        audio.send(Command::Arrangement(Box::new(arrangement)));
+        audio.set_arrangement(&song).unwrap();
         audio.record_from(&device, config, 0, true).unwrap();
         audio.send(Command::Play { beat: 0.0, count_in: 0.0, seq: 1 });
         std::thread::sleep(std::time::Duration::from_millis(1500));

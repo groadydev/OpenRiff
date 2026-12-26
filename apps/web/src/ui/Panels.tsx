@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isDrums } from '../model/instruments';
 import { unitsPerBeat } from '../model/regions';
 import type { Region, Track } from '../model/types';
@@ -8,11 +8,18 @@ import { Icon } from './icons';
 import { InputPanel } from './InputPanel';
 import { Keyboard } from './Keyboard';
 import { DrumMachine } from './DrumMachine';
+import { EffectsPanel } from './Effects';
 import { InstrumentPicker } from './InstrumentPicker';
 import { MidiEditor } from './PianoRoll';
 import { RegionTools } from './RegionTools';
-import { MuteSolo, TrackIcon, TrackMenu } from './TrackHeader';
+import { MuteSolo, ReverbKnob, TrackIcon, TrackMenu } from './TrackHeader';
 import { drawAudio, drawNotes } from './waveform';
+
+/** Keeps live monitoring going while an audio track's panel is open, whichever tab it's on. */
+function InputUser() {
+  useEffect(() => () => studio.leaveInput(), []);
+  return null;
+}
 
 /** The panel below the timeline, for the selected track. */
 export function BottomPanel() {
@@ -31,8 +38,8 @@ export function BottomPanel() {
     (el as HTMLElement).onpointerup = (el as HTMLElement).onpointercancel = () => { (el as HTMLElement).onpointermove = null; };
   };
   return (
-    <section className={`panel ${track.kind}`} style={{ '--track': track.color } as React.CSSProperties}
-      aria-label={panel === 'editor' ? 'Editor' : drums ? 'Drum machine' : 'Instrument'}>
+    <section className={`panel ${track.kind} ${panel}`} style={{ '--track': track.color } as React.CSSProperties}
+      aria-label={panel === 'editor' ? 'Editor' : panel === 'effects' ? 'Effects' : drums ? 'Drum machine' : 'Instrument'}>
       <div className="panel-resize" title="Drag to resize. Double-click to reset." onPointerDown={resize} onDoubleClick={() => setHeight(undefined)} />
       <header>
         <IconButton icon="close" label="Close panel" onClick={() => studio.set({ panel: null })} />
@@ -40,8 +47,9 @@ export function BottomPanel() {
         <strong>{track.name}</strong>
         <TrackMenu track={track} />
       </header>
+      {track.kind === 'audio' && <InputUser />}
       <div className="panel-body" style={{ height }}>
-        {panel === 'editor'
+        {panel === 'effects' ? <EffectsPanel key={track.id} track={track} /> : panel === 'editor'
           ? track.kind === 'midi' ? <MidiEditor key={track.id} track={track} /> : <><InputPanel /><AudioEditor /></>
           : drums ? <DrumMachine key={track.id} track={track} />
           : <><InstrumentPicker track={track} /><Keyboard /></>}
@@ -57,7 +65,8 @@ function TrackStrip({ track }: { track: Track }) {
       <Fader gain={track.volume} label="Volume" onChange={(volume) => studio.updateTrack(track.id, { volume }, 'volume')} />
       <span>Volume <output>{formatDb(track.volume)}</output></span>
       <div>
-        <PanKnob pan={track.pan} label="Pan" onChange={(pan) => studio.updateTrack(track.id, { pan }, 'pan')} />
+        <PanKnob pan={track.pan} label="Pan" caption="Pan" onChange={(pan) => studio.updateTrack(track.id, { pan }, 'pan')} />
+        <ReverbKnob track={track} />
         <MuteSolo track={track} />
       </div>
     </div>
@@ -150,7 +159,7 @@ const SHORTCUTS: [string, string][] = [
   ['Space', 'Play or stop'], ['R', 'Record'], ['Home', 'Back to start'], ['← →', 'Move the playhead'],
   ['S', 'Slice at the playhead'], ['Ctrl D', 'Duplicate'], ['Ctrl J', 'Merge regions'], ['Del', 'Delete regions'],
   ['Ctrl C / X / V', 'Copy, cut, paste'], ['Ctrl A', 'Select all'], ['Ctrl Z / Y', 'Undo, redo'], ['Ctrl S', 'Save'],
-  ['C', 'Repeat a section'], ['M', 'Metronome'], ['K', 'Open the instrument'], ['+ −', 'Zoom'], ['Ctrl scroll', 'Zoom'],
+  ['C', 'Repeat a section'], ['M', 'Metronome'], ['K', 'Open the instrument'], ['E', 'Open the effects'], ['+ −', 'Zoom'], ['Ctrl scroll', 'Zoom'],
   ['Alt drag', 'Ignore the grid'], ['Double-click', 'Add a region, delete a note'], ['↑ ↓ ← →', 'Move selected notes'], ['Shift click', 'Select several regions'],
 ];
 
@@ -189,6 +198,8 @@ export function TabBar() {
         )}
         <button type="button" aria-pressed={shown === 'editor'} disabled={!track}
           onClick={() => studio.set({ panel: shown === 'editor' ? null : 'editor' })}><Icon name="edit" />Editor</button>
+        <button type="button" aria-pressed={shown === 'effects'} disabled={!track}
+          onClick={() => studio.set({ panel: shown === 'effects' ? null : 'effects' })}><Icon name="effects" />Effects</button>
       </div>
       <div className="pill">
         <button type="button" aria-pressed={side === 'notes'}

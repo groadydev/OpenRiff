@@ -278,7 +278,7 @@ function PianoRoll({ region, track }: { region: MidiRegion; track: Track }) {
   useFrame(() => {
     const el = scroller.current;
     if (!el || !playhead.current) return;
-    const at = clipPosition(region, studio.beat());
+    const at = clipPosition(region, studio.shownBeat());
     const x = at === null ? -1 : keysWidth + at * zoom - el.scrollLeft;
     playhead.current.style.visibility = x < keysWidth || x > el.clientWidth ? 'hidden' : 'visible';
     playhead.current.style.transform = `translateX(${x}px)`;

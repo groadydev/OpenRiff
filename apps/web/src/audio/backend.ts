@@ -65,8 +65,8 @@ export interface AudioBackend {
   /** Ends the capture; `null` if nothing arrived. */
   closeInput(): Promise<Take | null>;
 
-  /** Plays the open input through the speakers this loudly; 0 is off. */
-  setMonitor(gain: number): void;
+  /** Plays the open input this loudly through a track and its effects; 0 is off. */
+  setMonitor(gain: number, track: number): void;
 
   /** Renders an arrangement offline, in stereo. */
   render(

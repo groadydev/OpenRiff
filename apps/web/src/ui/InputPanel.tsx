@@ -38,7 +38,7 @@ export function InputPanel() {
   const { inputId, inputChannel, inputDb } = studio.settings;
   const [text, setText] = useState('');
   const recent = useRef({ peak: 0, at: 0 });
-  useEffect(() => () => studio.leaveInput(), []);
+  useEffect(() => () => studio.leaveTest(), []);
 
   const open = testing || monitoring || recording?.kind === 'audio';
   const channels = inputs.find((d) => d.id === inputId)?.channels ?? 2;

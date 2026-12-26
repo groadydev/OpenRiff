@@ -86,7 +86,7 @@ fn audio_drop_sample(id: u32, state: State<'_, Shared>) -> Result<(), String> {
 #[tauri::command(async)]
 fn audio_set_arrangement(request: Request<'_>, state: State<'_, Shared>) -> Result<(), String> {
     let data = doubles(body(&request)?);
-    state.with(|a| a.decode(&data).map(|next| a.send(Command::Arrangement(Box::new(next)))))?
+    state.with(|a| a.set_arrangement(&data))?
 }
 
 #[tauri::command(async)]
@@ -135,8 +135,11 @@ fn audio_open_input(device: String, channel: usize, keep: bool, state: State<'_,
 }
 
 #[tauri::command(async)]
-fn audio_set_monitor(gain: f32, state: State<'_, Shared>) -> Result<(), String> {
-    state.with(|a| a.set_monitor(gain))
+fn audio_set_monitor(gain: f32, track: u32, state: State<'_, Shared>) -> Result<(), String> {
+    state.with(|a| {
+        a.send(Command::InputTrack(track));
+        a.set_monitor(gain);
+    })
 }
 
 /// Returns three doubles (rate, channel count, offset), then each channel as 32-bit floats.

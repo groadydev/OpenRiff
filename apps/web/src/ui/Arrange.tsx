@@ -75,7 +75,7 @@ export function Arrange() {
 
   useFrame(() => {
     const el = scroller.current!;
-    const x = studio.beat() * studio.state.pxPerBeat;
+    const x = studio.shownBeat() * studio.state.pxPerBeat;
     if (playhead.current) {
       playhead.current.style.transform = `translateX(${x}px)`;
       playhead.current.style.visibility = x < 0 ? 'hidden' : 'visible';

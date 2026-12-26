@@ -47,6 +47,7 @@ function shortcuts(e: KeyboardEvent) {
     else if (key === 's') run(() => studio.sliceAtPlayhead());
     else if (key === 'c') run(() => studio.setCycle({ on: !studio.state.cycle.on }));
     else if (key === 'm') run(() => studio.setMetronome(!studio.state.metronome));
+    else if (key === 'e') run(() => studio.set({ panel: 'effects' }));
     else if (key === 'k') run(() => studio.set({ panel: 'instrument' }));
   }
 }

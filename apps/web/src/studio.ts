@@ -1,19 +1,21 @@
 import { zipSync } from 'fflate';
 import { useSyncExternalStore } from 'react';
-import { createBackend, type AudioBackend, type InputDevice, type Status } from './audio/backend';
+import { createBackend, isDesktop, type AudioBackend, type InputDevice, type Status } from './audio/backend';
 import { encodeProject, numericId } from './audio/encode';
 import * as db from './files/db';
 import { parseMidi } from './files/midi';
-import { fromProgram } from './model/instruments';
+import { fromProgram, instrumentInfo } from './model/instruments';
+import { fromClick, soundKey, soundsUsed, soundUrl } from './model/sounds';
 import { packProject, unpackProject } from './files/projectFile';
 import { saveFile } from './files/save';
 import { encodeWav, type WavFormat } from './files/wav';
+import { effectsTail, withReverb, type Preset } from './model/effects';
 import {
-  audioRegion, barBeats, flatMapRegions, isAudible, mapTrack, midiRegion, newProject, newTrack,
+  audioRegion, barBeats, flatMapRegions, isAudible, mapTrack, midiRegion, newAmpTrack, newProject, newTrack,
   projectEnd, sampleIds, sampleSeconds,
 } from './model/project';
 import { carve, endBeat, mergeMidi, newId, slice } from './model/regions';
-import type { MidiRegion, Note, Project, Region, SampleData, Track, TrackKind } from './model/types';
+import type { Effect, Instrument, MidiRegion, Note, Project, Region, SampleData, Track, TrackKind } from './model/types';
 
 export interface Recording {
   trackId: string;
@@ -34,7 +36,7 @@ export interface State {
   /** Grid size in beats; 0 is off, 'bar' follows the time signature. */
   snap: number | 'bar';
   /** The panel below the timeline. */
-  panel: 'instrument' | 'editor' | null;
+  panel: 'instrument' | 'editor' | 'effects' | null;
   /** The panel to the right of it. */
   side: 'notes' | 'shortcuts' | null;
   /** Tracks shown as a thin row. */
@@ -59,6 +61,8 @@ export interface State {
   hearing: boolean;
   /** Whether the input is heard live. */
   monitoring: boolean;
+  /** Instruments whose recordings are still loading. */
+  loading: ReadonlySet<string>;
 }
 
 export interface Settings {
@@ -69,7 +73,11 @@ export interface Settings {
   inputDb: number;
   /** Extra shift for recordings, in milliseconds. */
   latencyMs: number;
+  /** The user's own effect presets. */
+  presets: Preset[];
 }
+
+export type NewTrackType = 'audio' | 'guitar' | 'bass' | 'instrument' | 'drums';
 
 const HISTORY = 100;
 const SETTINGS_KEY = 'openriff.settings';
@@ -81,9 +89,9 @@ class Studio {
     playing: false, recording: null, metronome: false, countIn: true,
     cycle: { on: false, start: 0, end: 8 }, pxPerBeat: 32, snap: 1, panel: 'editor', side: null, collapsed: new Set(),
     canUndo: false, canRedo: false, unsaved: false, savedAt: null, busy: null, toast: null, ready: false, held: new Set(), midiDevice: '',
-    inputs: [], testing: false, hearing: false, monitoring: false,
+    inputs: [], testing: false, hearing: false, monitoring: false, loading: new Set(),
   };
-  settings: Settings = { inputId: '', inputChannel: 1, inputDb: 0, latencyMs: 0, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') };
+  settings: Settings = { inputId: '', inputChannel: 1, inputDb: 0, latencyMs: 0, presets: [], ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') };
   backend: AudioBackend | null = null;
   readonly samples = new Map<string, SampleData>();
   /** Peaks of the take being recorded, for drawing it live. */
@@ -100,6 +108,10 @@ class Studio {
   private status: Status & { at: number } = { beat: 0, peaks: [], at: 0 };
   private held = new Map<number, { beat: number; velocity: number }>();
   private startedBeforeEnd = false;
+  /** Where playback began. */
+  private playedFrom = 0;
+  /** Recordings the engine has, or that are on their way to it. */
+  private sounds = new Map<string, Promise<void>>();
   private saveTimer = 0;
   private toastTimer = 0;
   private syncQueued = false;
@@ -110,7 +122,9 @@ class Studio {
   };
 
   set(patch: Partial<State>) {
-    this.state = { ...this.state, ...patch };
+    const before = this.state;
+    this.state = { ...before, ...patch };
+    if (this.state.monitoring && (before.trackId !== this.state.trackId || before.recording !== this.state.recording)) this.syncMonitor();
     this.listeners.forEach((fn) => fn());
   }
 
@@ -238,20 +252,57 @@ class Studio {
       const p = recording
         ? mapTrack(project, recording.trackId, (t) => ({ ...t, regions: carve(t.regions, recording.start, Infinity, project.bpm) }))
         : project;
+      this.loadSounds(p);
       this.backend?.setArrangement(encodeProject(p));
     });
   }
 
-  addTrack(type: 'audio' | 'instrument' | 'drums') {
-    const kind = type === 'audio' ? 'audio' : 'midi';
-    const track = newTrack(kind, this.state.project, undefined, type === 'drums' ? 'studio-kit' : 'piano');
+  /** Gives the engine the recordings its instruments need, and takes back the ones that are no longer used. */
+  private loadSounds(p: Project) {
+    const { backend } = this;
+    if (!backend) return;
+    const used = soundsUsed(p);
+    for (const id of this.sounds.keys()) {
+      if (used.has(id)) continue;
+      this.sounds.delete(id);
+      backend.dropSample(numericId(soundKey(id)));
+    }
+    for (const id of used) {
+      if (this.sounds.has(id)) continue;
+      const load = this.readSound(id).then((sample) => {
+        // It may have been swapped for another instrument in the meantime.
+        if (this.sounds.get(id) !== load) return;
+        backend.addSample(numericId(soundKey(id)), sample);
+        this.sync();
+      });
+      this.sounds.set(id, load);
+      this.set({ loading: new Set([...this.state.loading, id]) });
+      load.catch((e) => {
+        console.error(e);
+        if (this.sounds.get(id) === load) this.sounds.delete(id);
+        this.toast(`Couldn't load the ${instrumentInfo({ id } as Instrument).name.toLowerCase()} sounds. Check your connection and choose the instrument again.`, true);
+      }).finally(() => this.set({ loading: new Set([...this.state.loading].filter((x) => x !== id || (this.sounds.get(id) ?? load) !== load)) }));
+    }
+  }
+
+  private async readSound(id: string): Promise<SampleData> {
+    const response = await fetch(soundUrl(id));
+    if (!response.ok) throw new Error(`${response.status} for ${id}`);
+    return fromClick(await this.backend!.decode(await response.arrayBuffer()));
+  }
+
+  addTrack(type: NewTrackType) {
+    const kind = type === 'instrument' || type === 'drums' ? 'midi' : 'audio';
+    const track = type === 'guitar' || type === 'bass'
+      ? newAmpTrack(type, this.state.project)
+      : newTrack(kind, this.state.project, undefined, type === 'drums' ? 'studio-kit' : 'piano');
     this.edit((p) => ({ ...p, tracks: [...p.tracks, track] }));
-    this.set({ trackId: track.id, ...(kind === 'midi' && { panel: 'instrument' }) });
+    this.set({ trackId: track.id, ...(kind === 'midi' ? { panel: 'instrument' } : track.effects && { panel: 'effects' }) });
     return track;
   }
 
   /** Adds an empty MIDI region at the bar under the playhead, or in the next free bar. */
-  addMidiRegion(track: Track, bars: number, at = this.beat()): MidiRegion {
+  addMidiRegion(track: Track, bars: number, at = this.beat(), clipBars = bars): MidiRegion {
     const { project } = this.state;
     const bar = barBeats(project);
     let start = Math.floor(at / bar + 1e-6) * bar;
@@ -259,10 +310,16 @@ class Studio {
     for (let r = taken(); r; r = taken()) start = Math.max(start + bar, Math.ceil(endBeat(r, project.bpm) / bar - 1e-6) * bar);
     // Stop before the next region.
     const next = Math.min(...track.regions.filter((r) => r.start > start).map((r) => r.start));
-    const region = midiRegion([], Math.min(bars * bar, next - start), track.name, start);
+    const length = Math.min(bars * bar, next - start);
+    const region = { ...midiRegion([], Math.min(clipBars * bar, length), track.name, start), length };
     this.edit((p) => mapTrack(p, track.id, (t) => ({ ...t, regions: [...t.regions, region] })));
     this.select([region.id], track.id);
     return region;
+  }
+
+  /** Adds a one-bar drum pattern that repeats for four bars, or until the next region. */
+  addPattern(track: Track): MidiRegion {
+    return this.addMidiRegion(track, 4, this.beat(), 1);
   }
 
   regionUnderPlayhead(track: Track): MidiRegion | null {
@@ -284,6 +341,31 @@ class Studio {
 
   updateTrack(id: string, patch: Partial<Track>, key?: string) {
     this.edit((p) => mapTrack(p, id, (t) => ({ ...t, ...patch })), key && `${key}:${id}`);
+  }
+
+  updateEffects(trackId: string, fn: (effects: Effect[]) => Effect[], key?: string) {
+    this.edit((p) => mapTrack(p, trackId, (t) => ({ ...t, effects: fn(t.effects ?? []) })), key);
+  }
+
+  setReverb(trackId: string, mix: number) {
+    this.edit((p) => mapTrack(p, trackId, (t) => withReverb(t, mix)), `reverb:${trackId}`);
+  }
+
+  /** Saves a track's effects as the user's own preset, replacing one with the same name. */
+  savePreset(trackId: string, name: string) {
+    const track = this.state.project.tracks.find((t) => t.id === trackId);
+    if (!track?.effects?.length) return;
+    const { presets } = this.settings;
+    const id = presets.find((p) => p.name === name)?.id ?? newId();
+    const effects = track.effects.map(({ type, on, params }) => ({ type, on, params }));
+    this.saveSettings({ presets: [...presets.filter((p) => p.id !== id), { id, name, group: '', effects }].sort((a, b) => a.name.localeCompare(b.name)) });
+    this.updateTrack(trackId, { preset: id });
+    this.toast('Preset saved.');
+  }
+
+  /** Tracks that use it keep their effects. */
+  deletePreset(id: string) {
+    this.saveSettings({ presets: this.settings.presets.filter((p) => p.id !== id) });
   }
 
   deleteTrack(id: string) {
@@ -415,7 +497,7 @@ class Studio {
       const { project } = this.state;
       const start = regions[0].start;
       const end = Math.max(...regions.map((r) => endBeat(r, project.bpm)));
-      const neutral: Track = { ...track, volume: 1, pan: 0, muted: false, soloed: false, regions };
+      const neutral: Track = { ...track, volume: 1, pan: 0, muted: false, soloed: false, effects: undefined, regions };
       const audio = await this.render({ ...project, masterVolume: 1, tracks: [neutral] }, start, end);
       const mono = regions.every((r) => r.kind === 'audio' && this.samples.get(r.sampleId)?.channels.length === 1);
       const id = await this.addSample(mono ? { ...audio, channels: [audio.channels[0]] } : audio);
@@ -439,7 +521,10 @@ class Studio {
     // While stopped the engine's position is rounded to a frame, so ours is more exact.
     this.status = { peaks: s.peaks, beat: playing ? s.beat : this.status.beat, at: performance.now() };
     if (playing && !recording && !cycle.on && this.startedBeforeEnd && s.beat > projectEnd(project) + barBeats(project)) {
+      // Back to the start, or playing again would only give silence.
+      const { playedFrom } = this;
       this.stop();
+      this.seek(playedFrom);
     }
   }
 
@@ -456,6 +541,13 @@ class Studio {
     return this.beat() - ((this.backend?.outputDelay() ?? 0) * this.state.project.bpm) / 60;
   }
 
+  /** Where to draw the playhead, so that it moves with the sound. */
+  shownBeat() {
+    const { playing, recording, cycle } = this.state;
+    if (!playing || recording) return this.beat();
+    return Math.max(cycle.on ? Math.min(cycle.start, this.playedFrom) : this.playedFrom, this.heardBeat());
+  }
+
   peaks() {
     return performance.now() - this.status.at < 200 ? this.status.peaks : [];
   }
@@ -468,6 +560,7 @@ class Studio {
     const { cycle, project } = this.state;
     const from = cycle.on && (beat < cycle.start || beat >= cycle.end) ? cycle.start : beat;
     this.startedBeforeEnd = from < projectEnd(project);
+    this.playedFrom = from;
     this.status = { beat: from, peaks: [], at: 0 };
     backend.play(from, 0);
     this.set({ playing: true });
@@ -479,7 +572,7 @@ class Studio {
       return;
     }
     if (!this.state.playing) return;
-    const beat = this.beat();
+    const beat = this.shownBeat();
     this.set({ playing: false });
     this.backend?.stop();
     this.seek(beat);
@@ -494,6 +587,7 @@ class Studio {
     if (this.state.recording) return;
     const to = Math.max(0, beat);
     this.status = { beat: to, peaks: [], at: 0 };
+    this.playedFrom = to;
     if (this.state.playing) this.backend?.play(to, 0);
     else this.backend?.seek(to);
   }
@@ -561,9 +655,15 @@ class Studio {
     void this.syncInput();
   }
 
+  /** Sends the live input through the track in use, with its effects. */
+  private syncMonitor() {
+    const { monitoring, recording, trackId } = this.state;
+    this.backend?.setMonitor(monitoring ? this.inputGain : 0, numericId(recording?.trackId ?? trackId ?? ''));
+  }
+
   /** Opens, reopens or closes the input to match the settings and what's switched on. */
   private syncInput() {
-    this.backend?.setMonitor(this.state.monitoring ? this.inputGain : 0);
+    this.syncMonitor();
     if (this.heard) this.heard.gain.gain.value = this.inputGain;
     this.inputWork = this.inputWork.then(async () => {
       const { testing, monitoring } = this.state;
@@ -624,7 +724,13 @@ class Studio {
     if (this.state.hearing) this.set({ hearing: false });
   }
 
-  /** Lets go of the input once its controls are gone. */
+  /** Ends an input test, when its controls go away. */
+  leaveTest() {
+    this.stopHearing();
+    if (this.state.testing) this.setTesting(false);
+  }
+
+  /** Lets go of the input when no audio track is open. */
   leaveInput() {
     this.stopHearing();
     if (!this.state.testing && !this.state.monitoring) return;
@@ -860,13 +966,20 @@ class Studio {
       const s = this.samples.get(id);
       if (s) samples.set(numericId(id), s);
     }
+    this.loadSounds(this.state.project);
+    // The desktop engine renders with the recordings it already has.
+    await Promise.all([...soundsUsed(project)].map(async (id) => {
+      if (isDesktop) await this.sounds.get(id);
+      else samples.set(numericId(soundKey(id)), await this.readSound(id));
+    }));
     const { rate } = this.backend!;
     const frames = Math.max(1, Math.round((((endBeat - startBeat) * 60) / project.bpm + tail) * rate));
     return this.backend!.render(encodeProject(project), samples, startBeat, frames);
   }
 
-  /** Extra time for the last notes to ring out. */
-  private tail = (p: Project) => (p.tracks.some((t) => t.kind === 'midi' && t.regions.length) ? 4 : 0);
+  /** Extra time for the last notes, echoes and reverb to ring out. */
+  private tail = (p: Project) =>
+    Math.max(0, ...p.tracks.filter((t) => t.regions.length).map((t) => (t.kind === 'midi' ? 4 : 0) + effectsTail(t, p)));
 
   async downloadMix(format: WavFormat) {
     await this.job('Mixing down', async () => {

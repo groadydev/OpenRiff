@@ -4,10 +4,11 @@
 //! TypeScript and needs no parser on the audio thread. The encoder is
 //! `apps/web/src/audio/encode.ts`; change both together and bump `VERSION`.
 
-use crate::instruments::{self, Instrument, Pad, Patch, PADS};
+use crate::effects::{self, Chain, Slot, MAX_PARAMS};
+use crate::instruments::{self, Bank, Instrument, Pad, Patch, Zone, PADS};
 use std::sync::Arc;
 
-pub const VERSION: f64 = 2.0;
+pub const VERSION: f64 = 4.0;
 
 /// Decoded audio, one buffer per channel, at its own sample rate.
 pub struct Sample {
@@ -64,6 +65,7 @@ pub(crate) struct Note {
 pub(crate) struct TrackState {
     /// `None` on audio tracks.
     pub instrument: Option<Box<dyn Instrument>>,
+    pub chain: Chain,
     /// Smoothed left/right gain; `None` until the track first plays.
     pub gains: Option<[f32; 2]>,
     pub peak: f32,
@@ -121,11 +123,20 @@ impl Arrangement {
         }
     }
 
+    /// The effects in this arrangement, by track and effect id.
+    pub fn effect_ids(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.tracks.iter().flat_map(|t| t.state.chain.slots.iter().map(|s| (t.id, s.id)))
+    }
+
     /// Builds an arrangement. Regions whose sample isn't loaded are skipped.
+    ///
+    /// Effects need a lot of memory. `running` tells which ones the engine will
+    /// already have when it gets this arrangement, so they aren't made again.
     pub fn decode(
         data: &[f64],
         sample_rate: f64,
         sample: impl Fn(u32) -> Option<Arc<Sample>>,
+        running: impl Fn(u32, u32) -> bool,
     ) -> Result<Self, DecodeError> {
         let mut r = Reader(data.iter());
         if r.num()? != VERSION {
@@ -143,7 +154,8 @@ impl Arrangement {
             let gain = r.num()? as f32;
             let pan = r.num()?.clamp(-1.0, 1.0) as f32;
             let audible = r.num()? != 0.0;
-            let patch = if kind == TrackKind::Midi { read_patch(&mut r)? } else { Patch::default() };
+            let patch = if kind == TrackKind::Midi { read_patch(&mut r, &sample)? } else { Patch::default() };
+            let chain = read_chain(&mut r, sample_rate as f32, |effect| running(id, effect))?;
             let region_count = r.num()? as usize;
             let mut regions = Vec::new();
             let mut notes = Vec::new();
@@ -170,14 +182,34 @@ impl Arrangement {
             }
             notes.sort_by_key(|n| n.start);
             let instrument = (kind == TrackKind::Midi).then(|| instruments::create(&patch, sample_rate as f32));
-            let state = TrackState { instrument, gains: None, peak: 0.0 };
+            let state = TrackState { instrument, chain, gains: None, peak: 0.0 };
             tracks.push(Track { id, kind, gain, pan, audible, patch, regions, notes, state });
         }
         Ok(Arrangement { frames_per_beat, click_beats, clicks_per_bar, master_gain, tracks })
     }
 }
 
-fn read_patch(r: &mut Reader) -> Result<Patch, DecodeError> {
+fn read_chain(r: &mut Reader, rate: f32, running: impl Fn(u32) -> bool) -> Result<Chain, DecodeError> {
+    let mut chain = Chain::default();
+    for _ in 0..r.num()? as usize {
+        let id = r.num()? as u32;
+        let kind = r.num()? as u32;
+        let on = r.num()? != 0.0;
+        let count = r.num()? as usize;
+        if count > MAX_PARAMS {
+            return Err(DecodeError::BadValue);
+        }
+        let mut params = [0.0; MAX_PARAMS];
+        for p in &mut params[..count] {
+            *p = r.num()? as f32;
+        }
+        let effect = if running(id) { None } else { effects::create(kind, &params, rate) };
+        chain.slots.push(Slot { id, on, params, effect, wet: if on { 1.0 } else { 0.0 } });
+    }
+    Ok(chain)
+}
+
+fn read_patch(r: &mut Reader, sample: impl Fn(u32) -> Option<Arc<Sample>>) -> Result<Patch, DecodeError> {
     let mut patch = Patch { id: r.num()? as u32, ..Patch::default() };
     let mut knob = || r.num().map(|v| v.clamp(-1.0, 1.0) as f32);
     (patch.tone, patch.attack, patch.release) = (knob()?, knob()?, knob()?);
@@ -192,6 +224,29 @@ fn read_patch(r: &mut Reader) -> Result<Patch, DecodeError> {
             tune: r.num()?.clamp(-24.0, 24.0) as f32,
             decay: r.num()?.clamp(-1.0, 1.0) as f32,
         };
+    }
+    let count = r.num()? as usize;
+    if count > 0 {
+        patch.sampled = true;
+        let source = sample(r.num()? as u32).filter(|s| !s.channels.is_empty());
+        let release = r.positive()? as f32;
+        let rate = source.as_ref().map_or(1.0, |s| s.rate);
+        let mut zones = Vec::new();
+        for _ in 0..count {
+            let mut pitch = || r.num().map(|v| v.clamp(0.0, 127.0));
+            zones.push(Zone {
+                low: pitch()? as u8,
+                high: pitch()? as u8,
+                root: pitch()? as f32,
+                velocity: r.num()? as f32,
+                start: r.num()?.max(0.0) * rate,
+                length: r.positive()? * rate,
+                loop_start: r.num()?.max(0.0) * rate,
+                loop_length: r.num()?.max(0.0) * rate,
+                gain: r.num()? as f32,
+            });
+        }
+        patch.bank = source.map(|sample| Arc::new(Bank { sample, release, zones }));
     }
     Ok(patch)
 }

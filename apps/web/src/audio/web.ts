@@ -44,7 +44,9 @@ export class WebBackend implements AudioBackend {
     if (!response.ok) throw new Error("Couldn't load the audio engine.");
     const wasm = await response.arrayBuffer();
     const engine = new AudioWorkletNode(ctx, 'openriff-engine', {
-      numberOfInputs: 0,
+      // The input carries the microphone while monitoring. A mono one plays on both sides.
+      channelCount: 2,
+      channelCountMode: 'explicit',
       outputChannelCount: [2],
       processorOptions: { wasm },
     });
@@ -129,7 +131,7 @@ export class WebBackend implements AudioBackend {
     const source = this.ctx.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(this.ctx, 'openriff-recorder', { numberOfOutputs: 0 });
     const monitor = new GainNode(this.ctx, { gain: this.monitorGain });
-    monitor.connect(this.ctx.destination);
+    monitor.connect(this.engine);
     if (channel) {
       const splitter = new ChannelSplitterNode(this.ctx, { numberOfOutputs: 2 });
       source.connect(splitter).connect(monitor, Math.min(channel, settings.channelCount ?? 2) - 1);
@@ -159,7 +161,8 @@ export class WebBackend implements AudioBackend {
     await Promise.race([ready, new Promise((r) => setTimeout(r, 1500))]);
   }
 
-  setMonitor(gain: number) {
+  setMonitor(gain: number, track: number) {
+    this.send('inputTrack', { track });
     this.monitorGain = gain;
     // Gliding there avoids a click.
     this.capture?.monitor.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.01);

@@ -13,6 +13,8 @@ pub struct Host {
     right: Vec<f32>,
     peaks: Vec<f32>,
     input: Vec<f64>,
+    /// Live sound to play through the input track.
+    live: [Vec<f32>; 2],
 }
 
 #[no_mangle]
@@ -25,6 +27,7 @@ pub extern "C" fn or_new(sample_rate: f64, max_frames: usize) -> *mut Host {
         right: vec![0.0; max_frames],
         peaks: Vec::new(),
         input: Vec::new(),
+        live: [vec![0.0; max_frames], vec![0.0; max_frames]],
     }))
 }
 
@@ -66,7 +69,7 @@ pub extern "C" fn or_arrangement_begin(h: &mut Host, len: usize) -> *mut f64 {
 pub extern "C" fn or_arrangement_commit(h: &mut Host) -> u32 {
     let samples = &h.samples;
     let rate = h.engine.sample_rate();
-    match Arrangement::decode(&h.input, rate, |id| samples.get(&id).cloned()) {
+    match Arrangement::decode(&h.input, rate, |id| samples.get(&id).cloned(), |t, e| h.engine.has_effect(t, e)) {
         Ok(a) => {
             h.engine.set_arrangement(a);
             1
@@ -112,9 +115,21 @@ pub extern "C" fn or_note_off(h: &mut Host, track: u32, pitch: u32) {
 }
 
 #[no_mangle]
-pub extern "C" fn or_process(h: &mut Host, frames: usize) {
+pub extern "C" fn or_set_input_track(h: &mut Host, track: u32) {
+    h.engine.set_input_track(Some(track));
+}
+
+/// Where to write a channel of live sound before calling `or_process` with `live` set.
+#[no_mangle]
+pub extern "C" fn or_input(h: &mut Host, channel: u32) -> *mut f32 {
+    h.live[channel.min(1) as usize].as_mut_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn or_process(h: &mut Host, frames: usize, live: u32) {
     let n = frames.min(h.left.len());
-    h.engine.process(&mut h.left[..n], &mut h.right[..n]);
+    let input = (live != 0).then(|| (&h.live[0][..n], &h.live[1][..n]));
+    h.engine.process_with_input(&mut h.left[..n], &mut h.right[..n], input);
 }
 
 #[no_mangle]

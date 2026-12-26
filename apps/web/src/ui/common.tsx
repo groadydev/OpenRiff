@@ -135,8 +135,10 @@ export function Fader({ gain, label, onChange }: { gain: number; label: string; 
 }
 
 /** A dial. Drag up or right for more, double-click to reset, or use the arrow keys. */
-export function Knob({ value, onChange, label, text, caption, min = -1, max = 1, reset = 0, step = 0, ends }: {
+export function Knob({ value, onChange, label, text, caption, showText, min = -1, max = 1, reset = 0, step = 0, ends }: {
   value: number; onChange: (v: number) => void; label: string; text: string; caption?: string;
+  /** Writes the value below the caption. */
+  showText?: boolean;
   min?: number; max?: number; reset?: number;
   /** Size of each step, for whole-number dials. */
   step?: number;
@@ -171,13 +173,14 @@ export function Knob({ value, onChange, label, text, caption, min = -1, max = 1,
       <i style={{ rotate: `${((value - min) / range) * 270 - 135}deg` }} />
       {ends && <span>{ends[1]}</span>}
       {caption && <small>{caption}</small>}
+      {showText && <output>{text}</output>}
     </div>
   );
 }
 
-export function PanKnob({ pan, label, onChange }: { pan: number; label: string; onChange: (pan: number) => void }) {
+export function PanKnob({ pan, label, caption, onChange }: { pan: number; label: string; caption?: string; onChange: (pan: number) => void }) {
   const text = Math.abs(pan) < 0.01 ? 'Centre' : `${Math.round(Math.abs(pan) * 100)}% ${pan < 0 ? 'left' : 'right'}`;
-  return <Knob value={pan} label={label} text={text} ends={['L', 'R']} onChange={onChange} />;
+  return <Knob value={pan} label={label} text={text} caption={caption} ends={caption ? undefined : ['L', 'R']} onChange={onChange} />;
 }
 
 /** Shows a level by scaling an element, falling slowly after a peak. */

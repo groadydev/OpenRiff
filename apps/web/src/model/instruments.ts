@@ -3,7 +3,7 @@ import type { Instrument, PadSettings, Track } from './types';
 export interface InstrumentInfo {
   id: string;
   name: string;
-  /** Must match `create` in `crates/engine/src/instruments/mod.rs`. */
+  /** For synths, must match `def` in `crates/engine/src/instruments/synth.rs`. Drum kits start at 100. */
   engineId: number;
   group: string;
 }
@@ -11,22 +11,22 @@ export interface InstrumentInfo {
 export const DRUM_GROUP = 'Drum kits';
 
 export const INSTRUMENTS: InstrumentInfo[] = [
-  { id: 'piano', name: 'Piano', engineId: 1, group: 'Keys' },
+  { id: 'piano', name: 'Grand piano', engineId: 1, group: 'Keys' },
   { id: 'electric-piano', name: 'Electric piano', engineId: 2, group: 'Keys' },
-  { id: 'organ', name: 'Organ', engineId: 3, group: 'Keys' },
-  { id: 'guitar', name: 'Guitar', engineId: 4, group: 'Strings' },
-  { id: 'harp', name: 'Harp', engineId: 5, group: 'Strings' },
-  { id: 'strings', name: 'String ensemble', engineId: 13, group: 'Strings' },
-  { id: 'bass', name: 'Bass guitar', engineId: 6, group: 'Bass' },
-  { id: 'synth-bass', name: 'Synth bass', engineId: 7, group: 'Bass' },
-  { id: 'sub-bass', name: 'Sub bass', engineId: 8, group: 'Bass' },
+  { id: 'organ', name: 'Pipe organ', engineId: 3, group: 'Keys' },
+  { id: 'guitar', name: 'Classical guitar', engineId: 4, group: 'Guitar and bass' },
+  { id: 'harp', name: 'Harp', engineId: 5, group: 'Orchestra' },
+  { id: 'strings', name: 'String section', engineId: 13, group: 'Orchestra' },
+  { id: 'bass', name: 'Bass guitar', engineId: 6, group: 'Guitar and bass' },
+  { id: 'synth-bass', name: 'Synth bass', engineId: 7, group: 'Synths' },
+  { id: 'sub-bass', name: 'Sub bass', engineId: 8, group: 'Synths' },
   { id: 'classic', name: 'Classic synth', engineId: 0, group: 'Synths' },
   { id: 'saw-lead', name: 'Saw lead', engineId: 9, group: 'Synths' },
   { id: 'square-lead', name: 'Square lead', engineId: 10, group: 'Synths' },
   { id: 'pad', name: 'Warm pad', engineId: 11, group: 'Synths' },
   { id: 'pluck', name: 'Pluck', engineId: 12, group: 'Synths' },
-  { id: 'brass', name: 'Synth brass', engineId: 14, group: 'Synths' },
-  { id: 'bells', name: 'Bells', engineId: 15, group: 'Mallets' },
+  { id: 'brass', name: 'Brass section', engineId: 14, group: 'Orchestra' },
+  { id: 'bells', name: 'Glockenspiel', engineId: 15, group: 'Mallets' },
   { id: 'vibraphone', name: 'Vibraphone', engineId: 16, group: 'Mallets' },
   { id: 'marimba', name: 'Marimba', engineId: 17, group: 'Mallets' },
   { id: 'studio-kit', name: 'Studio kit', engineId: 100, group: DRUM_GROUP },

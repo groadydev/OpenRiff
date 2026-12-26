@@ -17,7 +17,7 @@ fn song(tracks: &[Vec<f64>]) -> Vec<f64> {
 }
 
 fn audio(gain: f64, pan: f64, audible: f64, regions: &[[f64; 9]]) -> Vec<f64> {
-    let mut v = vec![7.0, 0.0, gain, pan, audible, regions.len() as f64];
+    let mut v = vec![7.0, 0.0, gain, pan, audible, 0.0, regions.len() as f64];
     v.extend(regions.iter().flatten());
     v
 }
@@ -27,7 +27,7 @@ fn midi(region: [f64; 5], notes: &[[f64; 4]]) -> Vec<f64> {
 }
 
 fn play(instrument: u32, region: [f64; 5], notes: &[[f64; 4]]) -> Vec<f64> {
-    let mut v = vec![9.0, 1.0, 1.0, 0.0, 1.0, instrument as f64, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let mut v = vec![9.0, 1.0, 1.0, 0.0, 1.0, instrument as f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
     v.extend(region);
     v.push(notes.len() as f64);
     v.extend(notes.iter().flatten());
@@ -35,7 +35,7 @@ fn play(instrument: u32, region: [f64; 5], notes: &[[f64; 4]]) -> Vec<f64> {
 }
 
 fn decode(data: &[f64], sample: &Arc<Sample>) -> Arrangement {
-    Arrangement::decode(data, RATE, |_| Some(sample.clone())).unwrap()
+    Arrangement::decode(data, RATE, |_| Some(sample.clone()), |_, _| false).unwrap()
 }
 
 fn run(data: &[f64], sample: &Arc<Sample>, start: f64, frames: usize) -> (Vec<f32>, Vec<f32>) {
@@ -148,9 +148,15 @@ fn block_size_does_not_change_the_result() {
     assert!(worst < 1e-4, "{worst}");
 }
 
-const MELODIC: std::ops::RangeInclusive<u32> = 0..=17;
-const KITS: std::ops::RangeInclusive<u32> = 100..=103;
-const PAD_NOTES: [u8; 16] = [36, 38, 39, 42, 46, 37, 41, 45, 50, 49, 51, 54, 56, 70, 75, 63];
+const SYNTHS: [u32; 7] = [0, 7, 8, 9, 10, 11, 12];
+
+/// Turns a track from `play` into one that plays recordings.
+fn sampled(mut track: Vec<f64>, release: f64, zones: &[[f64; 9]]) -> Vec<f64> {
+    let mut bank = vec![zones.len() as f64, 1.0, release];
+    bank.extend(zones.iter().flatten());
+    track.splice(11..12, bank);
+    track
+}
 
 /// The pitch of a steady tone near `hz`, in cents away from it.
 fn cents_off(sound: &[f32], hz: f64) -> f64 {
@@ -173,7 +179,7 @@ fn cents_off(sound: &[f32], hz: f64) -> f64 {
 #[test]
 fn every_instrument_is_in_tune_and_ends() {
     let s = ramp(1, RATE);
-    for id in MELODIC {
+    for id in SYNTHS {
         for (pitch, hz) in [(45.0, 110.0), (69.0, 440.0), (81.0, 880.0)] {
             let data = song(&[play(id, [0.0, 2.0, 0.0, 2.0, 0.0], &[[pitch, 0.0, 2.0, 0.9]])]);
             let (l, r) = run(&data, &s, 0.0, 48000 * 13);
@@ -188,30 +194,98 @@ fn every_instrument_is_in_tune_and_ends() {
     }
 }
 
+/// One second of a 441 Hz tone recorded at another rate, then one second of silence.
+fn tone() -> Arc<Sample> {
+    let wave = |i: usize| if i < 44100 { (i as f32 / 100.0 * std::f32::consts::TAU).sin() } else { 0.0 };
+    Arc::new(Sample { rate: 44100.0, channels: vec![(0..88200).map(wave).collect()] })
+}
+
+const A4: f64 = 69.034_6; // 441 Hz
+
 #[test]
-fn every_drum_sounds_and_ends() {
-    let s = ramp(1, RATE);
-    for id in KITS {
-        for pitch in PAD_NOTES {
-            let data = song(&[play(id, [0.0, 4.0, 0.0, 4.0, 0.0], &[[pitch as f64, 0.0, 0.1, 1.0]])]);
-            let (l, r) = run(&data, &s, 0.0, 48000 * 12);
-            let p = peak(&l).max(peak(&r));
-            assert!(p > 0.08 && p < 1.2, "kit {id} note {pitch} peaks at {p}");
-            assert!(peak(&l[48000 * 11..]) < 1e-3, "kit {id} note {pitch} never ends");
-        }
-        let data = song(&[play(id, [0.0, 4.0, 0.0, 4.0, 0.0], &[[20.0, 0.0, 1.0, 1.0]])]);
-        assert_eq!(peak(&run(&data, &s, 0.0, 9000).0), 0.0, "notes without a drum are silent");
+fn recordings_play_in_tune_and_repeat_while_held() {
+    let s = tone();
+    // The repeated part is a whole number of waves.
+    let zone = [0.0, 127.0, A4, 1.0, 0.0, 1.0, 0.5, 11000.0 / 44100.0, 0.5];
+    for (pitch, hz) in [(57.0, 220.0), (69.0, 440.0), (74.0, 587.33)] {
+        let track = play(1, [0.0, 8.0, 0.0, 8.0, 0.0], &[[pitch, 1.0, 5.0, 1.0]]);
+        let (l, r) = run(&song(&[sampled(track, 0.2, &[zone])]), &s, 0.0, 48000 * 4);
+        assert_eq!(l, r);
+        assert_eq!(peak(&l[..24000]), 0.0);
+        // Far past the end of the recording.
+        let late = &l[24000 + 90000..24000 + 115000];
+        assert!((peak(late) - 0.5).abs() < 0.02, "{}", peak(late));
+        assert!(cents_off(late, hz).abs() <= 3.0);
+        // The seam must not click: a sine never moves faster than this.
+        let steepest = hz / RATE * std::f64::consts::TAU * 0.5 * 1.1;
+        assert!(l[24100..24000 + 119000].windows(2).all(|w| ((w[1] - w[0]).abs() as f64) < steepest));
+        assert!(peak(&l[24000 + 120000 + 9600..]) < 2e-3, "it must end after its release");
     }
 }
 
 #[test]
+fn recordings_are_chosen_by_key_and_velocity() {
+    // Three constant levels in a row, one tenth of a second each.
+    let level = |i: usize| [0.1, 0.2, 0.4][i / 4800];
+    let s = Arc::new(Sample { rate: RATE, channels: vec![(0..14400).map(level).collect()] });
+    let zone = |low, high, velocity, at: f64| [low, high, low, velocity, at * 0.1, 0.1, 0.0, 0.0, 1.0];
+    let zones = [zone(40.0, 59.0, 0.5, 0.0), zone(40.0, 59.0, 1.0, 1.0), zone(60.0, 80.0, 1.0, 2.0)];
+    let level = |pitch: f64, velocity: f64| {
+        let track = play(1, [0.0, 4.0, 0.0, 4.0, 0.0], &[[pitch, 0.0, 1.0, velocity]]);
+        let v = velocity as f32;
+        peak(&run(&song(&[sampled(track, 0.2, &zones)]), &s, 0.0, 4000).0) / (v * (0.55 + 0.45 * v))
+    };
+    for (pitch, velocity, want) in [(40.0, 0.4, 0.1), (40.0, 0.5, 0.1), (59.0, 0.6, 0.2), (60.0, 0.2, 0.4)] {
+        assert!((level(pitch, velocity) - want).abs() < 0.01, "{pitch} at {velocity}");
+    }
+    assert_eq!(level(39.0, 1.0), 0.0, "no recording covers it");
+}
+
+#[test]
+fn drums_land_on_the_beat_and_ignore_note_length() {
+    let s = Arc::new(Sample { rate: RATE, channels: vec![vec![1.0; 48000]] });
+    let pads: Vec<_> = (0..16).map(|p| [p as f64, p as f64, p as f64, 1.0, 0.0, 0.1, 0.0, 0.0, 0.9]).collect();
+    let steps: Vec<_> = (0..16).map(|i| [[36.0, 38.0, 42.0][i % 3], i as f64 * 0.25, 0.01, 1.0]).collect();
+    let track = play(100, [0.0, 8.0, 0.0, 4.0, 0.0], &steps);
+    let data = song(&[sampled(track, 1.0, &pads)]);
+    let (l, _) = run(&data, &s, 0.0, 96000 * 2);
+    // Also in the second round of the loop.
+    for step in 0..32 {
+        let at = step * 6000;
+        assert!(l[at] > 0.85, "step {step} is late");
+        assert!(l[at + 4000] > 0.85, "a drum rings out even if its note is short");
+        assert_eq!(peak(&l[at + 4900..at + 6000]), 0.0);
+    }
+    let note = |pitch| song(&[sampled(play(100, [0.0, 4.0, 0.0, 4.0, 0.0], &[[pitch, 0.0, 1.0, 1.0]]), 1.0, &pads)]);
+    assert_eq!(peak(&run(&note(20.0), &s, 0.0, 9000).0), 0.0, "notes without a drum are silent");
+}
+
+#[test]
 fn closed_hat_chokes_open_hat() {
-    let s = ramp(1, RATE);
-    let open = [46.0, 0.0, 0.1, 1.0];
-    let region = [0.0, 4.0, 0.0, 4.0, 0.0];
-    let (alone, _) = run(&song(&[play(101, region, &[open])]), &s, 0.0, 24000);
-    let (choked, _) = run(&song(&[play(101, region, &[open, [42.0, 0.25, 0.1, 0.1]])]), &s, 0.0, 24000);
-    assert!(peak(&choked[9000..12000]) < 0.3 * peak(&alone[9000..12000]));
+    let s = Arc::new(Sample { rate: RATE, channels: vec![vec![1.0; 48000]] });
+    let zone = |pad: f64| [pad, pad, pad, 1.0, 0.0, 0.9, 0.0, 0.0, 1.0];
+    let notes = [[46.0, 0.0, 0.1, 1.0], [42.0, 0.25, 0.1, 0.1]];
+    let track = play(101, [0.0, 4.0, 0.0, 4.0, 0.0], &notes);
+    let (l, _) = run(&song(&[sampled(track, 1.0, &[zone(3.0), zone(4.0)])]), &s, 0.0, 24000);
+    assert!((l[5999] - 1.0).abs() < 1e-3);
+    assert!((l[7000] - 0.0595).abs() < 1e-3, "only the closed hat is left: {}", l[7000]);
+}
+
+#[test]
+fn notes_play_once_their_recordings_arrive() {
+    let s = tone();
+    let zone = [0.0, 127.0, A4, 1.0, 0.0, 1.0, 0.0, 0.0, 0.5];
+    let data = song(&[sampled(play(1, [0.0, 8.0, 0.0, 8.0, 0.0], &[]), 0.2, &[zone])]);
+    let mut e = Engine::new(RATE);
+    e.set_arrangement(Arrangement::decode(&data, RATE, |_| None, |_, _| false).unwrap());
+    let (mut l, mut r) = (vec![0.0; 2000], vec![0.0; 2000]);
+    e.note_on(9, 69, 1.0);
+    e.process(&mut l, &mut r);
+    assert_eq!(peak(&l), 0.0);
+    e.set_arrangement(decode(&data, &s));
+    e.note_on(9, 69, 1.0);
+    e.process(&mut l, &mut r);
+    assert!(peak(&l) > 0.4);
 }
 
 #[test]
@@ -242,7 +316,7 @@ fn knobs_change_the_sound_and_notes_survive_edits() {
 fn heavy_chords_stay_bounded_and_fast() {
     let s = ramp(1, RATE);
     let notes: Vec<_> = (0..64).map(|i| [30.0 + i as f64, i as f64 / 32.0, 4.0, 1.0]).collect();
-    for id in MELODIC {
+    for id in SYNTHS {
         let data = song(&[play(id, [0.0, 8.0, 0.0, 8.0, 0.0], &notes)]);
         let clock = std::time::Instant::now();
         let (l, _) = run(&data, &s, 0.0, 96000);
@@ -257,19 +331,12 @@ fn heavy_chords_stay_bounded_and_fast() {
 fn levels() {
     let s = ramp(1, RATE);
     let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
-    for id in MELODIC {
+    for id in SYNTHS {
         let row: Vec<_> = [36.0, 48.0, 60.0, 72.0, 84.0].iter().map(|&p| {
             let (l, _) = run(&song(&[play(id, [0.0, 4.0, 0.0, 4.0, 0.0], &[[p, 0.0, 2.0, 0.8]])]), &s, 0.0, 48000);
             format!("{:.2}/{:.3}", peak(&l), rms(&l[..24000]))
         }).collect();
         println!("{id:>3} {}", row.join("  "));
-    }
-    for id in KITS {
-        let row: Vec<_> = PAD_NOTES.iter().map(|&p| {
-            let (l, _) = run(&song(&[play(id, [0.0, 4.0, 0.0, 4.0, 0.0], &[[p as f64, 0.0, 1.0, 1.0]])]), &s, 0.0, 48000);
-            format!("{:.2}", peak(&l))
-        }).collect();
-        println!("{id} {}", row.join(" "));
     }
 }
 
@@ -331,7 +398,53 @@ fn stop_fades_and_tempo_change_keeps_the_beat() {
 #[test]
 fn bad_data_is_refused() {
     let none = |_| None;
-    assert!(matches!(Arrangement::decode(&[1.0], RATE, none), Err(DecodeError::BadVersion)));
-    assert!(matches!(Arrangement::decode(&[VERSION, 120.0], RATE, none), Err(DecodeError::Truncated)));
-    assert!(matches!(Arrangement::decode(&[VERSION, 0.0], RATE, none), Err(DecodeError::BadValue)));
+    assert!(matches!(Arrangement::decode(&[1.0], RATE, none, |_, _| false), Err(DecodeError::BadVersion)));
+    assert!(matches!(Arrangement::decode(&[VERSION, 120.0], RATE, none, |_, _| false), Err(DecodeError::Truncated)));
+    assert!(matches!(Arrangement::decode(&[VERSION, 0.0], RATE, none, |_, _| false), Err(DecodeError::BadValue)));
+}
+
+/// Gives a track from `audio` one echo of 0.1 s.
+fn with_echo(mut track: Vec<f64>, on: f64) -> Vec<f64> {
+    track.splice(5..6, [1.0, 3.0, 5.0, on, 5.0, 0.1, 0.0, 1.0, 0.0, 0.5]);
+    track
+}
+
+#[test]
+fn effects_keep_ringing_through_edits_and_stops() {
+    let s = Arc::new(Sample { rate: RATE, channels: vec![vec![1.0; 48000]] });
+    let click = [0.0, 0.0, 100.0 / RATE, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0];
+    let data = song(&[with_echo(audio(1.0, 0.0, 1.0, &[click]), 1.0)]);
+    let mut e = Engine::new(RATE);
+    e.set_arrangement(decode(&data, &s));
+    e.play(0.0, 0.0);
+    let (mut l, mut r) = (vec![0.0; 2000], vec![0.0; 2000]);
+    e.process(&mut l, &mut r);
+    assert!(e.has_effect(7, 3) && !e.has_effect(7, 4));
+
+    // The new arrangement carries no effect of its own, so this proves it's handed over.
+    let next = Arrangement::decode(&data, RATE, |_| Some(s.clone()), |t, x| e.has_effect(t, x)).unwrap();
+    let old = e.set_arrangement(next);
+    assert!(old.tracks[0].state.chain.slots[0].effect.is_none());
+    e.stop();
+    let (mut l, mut r) = (vec![0.0; 4000], vec![0.0; 4000]);
+    e.process(&mut l, &mut r);
+    assert!(peak(&l[2790..2910]) > 0.5, "the echo is gone");
+    assert_eq!(peak(&l[1000..2790]), 0.0);
+}
+
+#[test]
+fn live_input_plays_through_the_chosen_track() {
+    let s = ramp(10, RATE);
+    let data = song(&[with_echo(audio(0.5, 0.0, 1.0, &[]), 1.0)]);
+    let mut e = Engine::new(RATE);
+    e.set_arrangement(decode(&data, &s));
+    let mut input = vec![0.0; 6000];
+    input[..100].fill(0.8);
+    let (mut l, mut r) = (vec![0.0; 6000], vec![0.0; 6000]);
+    e.process_with_input(&mut l, &mut r, Some((&input, &input)));
+    assert_eq!(peak(&l), 0.0, "no track is chosen yet");
+    e.set_input_track(Some(7));
+    e.process_with_input(&mut l, &mut r, Some((&input, &input)));
+    assert!((l[50] - 0.4).abs() < 1e-3);
+    assert!(peak(&l[4800..4900]) > 0.3);
 }

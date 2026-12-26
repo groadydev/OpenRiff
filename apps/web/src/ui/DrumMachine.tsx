@@ -33,7 +33,7 @@ export function DrumMachine({ track }: { track: Track }) {
 
   useFrame(() => {
     if (!playhead.current) return;
-    const at = studio.state.playing && region ? clipPosition(region, studio.beat()) : null;
+    const at = studio.state.playing && region ? clipPosition(region, studio.shownBeat()) : null;
     playhead.current.style.visibility = at === null ? 'hidden' : 'visible';
     if (at !== null) playhead.current.style.gridColumn = `${Math.floor(at / size + 1e-6) + 2}`;
   });
@@ -54,7 +54,7 @@ export function DrumMachine({ track }: { track: Track }) {
     setPad(first.pad);
     if (velocity) studio.audition(PADS[first.pad].pitch, velocity);
 
-    const id = (region ?? studio.addMidiRegion(track, 1)).id;
+    const id = (region ?? studio.addPattern(track)).id;
     const painted = new Set([first.step]);
     let last = first.step;
     const apply = () => studio.previewMidi(id, (r) =>
@@ -83,7 +83,7 @@ export function DrumMachine({ track }: { track: Track }) {
   };
 
   const press = (p: number, step: number) => {
-    const id = (region ?? studio.addMidiRegion(track, 1)).id;
+    const id = (region ?? studio.addPattern(track)).id;
     studio.updateMidi(id, (r) => setStep(r, p, step, size, levelAt(r, p, step) ? 0 : NORMAL));
   };
 

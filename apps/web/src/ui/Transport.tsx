@@ -11,7 +11,7 @@ function Clock() {
   useFrame(() => {
     if (!text.current) return;
     const { project, recording } = studio.state;
-    const beat = studio.beat();
+    const beat = studio.shownBeat();
     const unit = 4 / project.beatUnit;
     if (recording && beat < recording.start) {
       text.current.textContent = `−${Math.ceil((recording.start - beat) / unit)}`;

@@ -33,7 +33,7 @@ self.onmessage = async ({ data: job }: MessageEvent<RenderJob>) => {
   const channels = [new Float32Array(job.frames), new Float32Array(job.frames)];
   for (let done = 0; done < job.frames; done += BLOCK) {
     const n = Math.min(BLOCK, job.frames - done);
-    wasm.or_process(host, n);
+    wasm.or_process(host, n, 0);
     channels.forEach((ch, i) =>
       ch.set(new Float32Array(memory.buffer, wasm.or_output(host, i), n), done));
   }

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { DRUM_GROUP, instrumentInfo, INSTRUMENTS, isDrums } from '../model/instruments';
 import { newInstrument } from '../model/project';
 import type { Instrument, Track } from '../model/types';
-import { studio } from '../studio';
+import { studio, useStudio } from '../studio';
 import { IconButton, Knob } from './common';
 import { TrackIcon } from './TrackHeader';
 
@@ -12,6 +12,7 @@ const percent = (v: number) => (v === 0 ? 'Normal' : `${v > 0 ? '+' : '−'}${Ma
 /** Chooses what a track plays, with knobs for its sound. `children` go below, e.g. for a single drum. */
 export function InstrumentPicker({ track, children }: { track: Track; children?: ReactNode }) {
   const info = instrumentInfo(track.instrument);
+  const loading = useStudio((s) => s.loading.has(info.id));
   const settings = track.instrument ?? newInstrument(info.id);
   const change = (patch: Partial<Instrument>, key?: string) =>
     studio.updateTrack(track.id, { instrument: { ...settings, ...patch } }, key);
@@ -39,6 +40,7 @@ export function InstrumentPicker({ track, children }: { track: Track; children?:
           </optgroup>
         ))}
       </select>
+      {loading && <span className="hint" role="status">Loading sounds…</span>}
       {children ?? (
         <div className="knobs">
           {knob('tone', 'Tone')}

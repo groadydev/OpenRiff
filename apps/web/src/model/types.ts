@@ -61,6 +61,16 @@ export interface Instrument {
   pads?: Record<number, PadSettings>;
 }
 
+export type EffectType = 'eq' | 'compressor' | 'gate' | 'reverb' | 'delay' | 'chorus' | 'distortion' | 'amp';
+
+export interface Effect {
+  id: string;
+  type: EffectType;
+  on: boolean;
+  /** Settings by name, as listed in `effects.ts`. */
+  params: Record<string, number>;
+}
+
 export interface Track {
   id: string;
   name: string;
@@ -74,6 +84,14 @@ export interface Track {
   soloed: boolean;
   /** Only on MIDI tracks. */
   instrument?: Instrument;
+  /** What an audio track is meant for, if not voice. */
+  source?: 'guitar' | 'bass';
+  /** In the order the sound passes through them. */
+  effects?: Effect[];
+  /** Skips all effects, keeping their own switches. */
+  effectsOff?: boolean;
+  /** Id of the preset the effects came from. */
+  preset?: string;
   /** All regions have the same kind as the track. */
   regions: Region[];
 }

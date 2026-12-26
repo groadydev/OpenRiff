@@ -1,9 +1,11 @@
+import { effectInfo, engineParams, isEffectOn } from '../model/effects';
 import { isAudible } from '../model/project';
 import { DEFAULT_PAD, instrumentInfo, isDrums, PADS } from '../model/instruments';
+import { SOUNDS, soundKey } from '../model/sounds';
 import type { Project, Region, Track } from '../model/types';
 
 /** Must match `VERSION` in `crates/engine/src/arrangement.rs`. */
-const VERSION = 2;
+const VERSION = 4;
 
 const numbers = new Map<string, number>();
 
@@ -20,6 +22,7 @@ export function encodeProject(p: Project): Float64Array<ArrayBuffer> {
   for (const t of p.tracks) {
     out.push(numericId(t.id), t.kind === 'audio' ? 0 : 1, t.volume, t.pan, isAudible(t, p) ? 1 : 0);
     if (t.kind === 'midi') encodeInstrument(t, out);
+    encodeEffects(t, p.bpm, out);
     out.push(t.regions.length);
     for (const r of t.regions) encodeRegion(r, out);
   }
@@ -29,15 +32,26 @@ export function encodeProject(p: Project): Float64Array<ArrayBuffer> {
 function encodeInstrument(t: Track, out: number[]) {
   const i = t.instrument;
   out.push(instrumentInfo(i).engineId, i?.tone ?? 0, i?.attack ?? 0, i?.release ?? 0, i?.octave ?? 0);
-  if (!isDrums(t)) {
-    out.push(0);
-    return;
+  if (isDrums(t)) {
+    out.push(PADS.length);
+    PADS.forEach((_, n) => {
+      const pad = i?.pads?.[n] ?? DEFAULT_PAD;
+      out.push(pad.level, pad.tune, pad.decay);
+    });
+  } else out.push(0);
+  const { id } = instrumentInfo(i);
+  const sound = SOUNDS[id];
+  if (sound) out.push(sound.zones.length, numericId(soundKey(id)), sound.release, ...sound.zones.flat());
+  else out.push(0);
+}
+
+function encodeEffects(t: Track, bpm: number, out: number[]) {
+  const effects = (t.effects ?? []).filter((e) => effectInfo(e.type));
+  out.push(effects.length);
+  for (const e of effects) {
+    const params = engineParams(e, bpm);
+    out.push(numericId(e.id), effectInfo(e.type)!.engineId, isEffectOn(t, e) ? 1 : 0, params.length, ...params);
   }
-  out.push(PADS.length);
-  PADS.forEach((_, n) => {
-    const pad = i?.pads?.[n] ?? DEFAULT_PAD;
-    out.push(pad.level, pad.tune, pad.decay);
-  });
 }
 
 function encodeRegion(r: Region, out: number[]) {

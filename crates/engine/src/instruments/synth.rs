@@ -71,14 +71,6 @@ fn def(id: u32) -> Def {
             oscs: 3, detune: 8.0, width: 0.7, cutoff: 250.0, env: 6500.0, damping: 0.9,
             attack: 0.002, decay: 0.17, sustain: 0.0, release: 0.17, gain: 0.42, ..CLASSIC
         },
-        13 => Def { // Strings
-            oscs: 5, detune: 10.0, width: 0.8, cutoff: 700.0, track: 2.5, env: 1600.0, damping: 1.6,
-            attack: 0.16, decay: 1.0, sustain: 0.85, release: 0.35, vibrato: 8.0, gain: 0.3, ..CLASSIC
-        },
-        14 => Def { // Brass
-            oscs: 3, detune: 6.0, width: 0.4, cutoff: 250.0, track: 1.2, env: 3800.0, damping: 1.3,
-            attack: 0.045, decay: 0.35, sustain: 0.75, release: 0.12, vibrato: 6.0, gain: 0.34, ..CLASSIC
-        },
         _ => CLASSIC,
     }
 }

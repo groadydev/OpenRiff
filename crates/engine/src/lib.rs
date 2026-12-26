@@ -8,6 +8,7 @@
 //! call from a real-time audio callback.
 
 mod arrangement;
+mod effects;
 mod instruments;
 
 pub use arrangement::{Arrangement, DecodeError, Sample, VERSION};
@@ -51,6 +52,8 @@ pub struct Engine {
     master_peak: [f32; 2],
     left: Vec<f32>,
     right: Vec<f32>,
+    /// The track that live input plays through.
+    input_track: Option<u32>,
 }
 
 impl Engine {
@@ -69,6 +72,7 @@ impl Engine {
             master_peak: [0.0; 2],
             left: vec![0.0; CHUNK],
             right: vec![0.0; CHUNK],
+            input_track: None,
         }
     }
 
@@ -83,8 +87,12 @@ impl Engine {
         for track in &mut next.tracks {
             if let Some(prev) = old.tracks.iter_mut().find(|t| t.id == track.id) {
                 // A changed instrument starts fresh; otherwise its notes keep sounding.
-                let same = track.patch.id == prev.patch.id;
+                let same = track.patch.id == prev.patch.id && track.patch.sampled == prev.patch.sampled;
+                let mut chain = std::mem::take(&mut track.state.chain);
+                chain.take_over(&mut prev.state.chain);
                 std::mem::swap(&mut track.state, &mut prev.state);
+                // What's left of the old chain goes back with the old arrangement.
+                prev.state.chain = std::mem::replace(&mut track.state.chain, chain);
                 if !same {
                     std::mem::swap(&mut track.state.instrument, &mut prev.state.instrument);
                 }
@@ -102,6 +110,16 @@ impl Engine {
             }
         }
         std::mem::replace(&mut self.arrangement, next)
+    }
+
+    /// Whether an effect is in use, for `Arrangement::decode`.
+    pub fn has_effect(&self, track: u32, effect: u32) -> bool {
+        self.arrangement.effect_ids().any(|ids| ids == (track, effect))
+    }
+
+    /// Chooses the track that live input plays through, with its effects and volume.
+    pub fn set_input_track(&mut self, track: Option<u32>) {
+        self.input_track = track;
     }
 
     fn to_frames(&self, beats: f64) -> i64 {
@@ -187,6 +205,11 @@ impl Engine {
 
     /// Fills both buffers with the next frames of output.
     pub fn process(&mut self, out_l: &mut [f32], out_r: &mut [f32]) {
+        self.process_with_input(out_l, out_r, None);
+    }
+
+    /// The same, with live input of the same length to play through a track.
+    pub fn process_with_input(&mut self, out_l: &mut [f32], out_r: &mut [f32], input: Option<(&[f32], &[f32])>) {
         let total = out_l.len().min(out_r.len());
         let mut done = 0;
         while done < total {
@@ -207,12 +230,13 @@ impl Engine {
                 }
             }
             let range = done..done + n;
-            self.chunk(&mut out_l[range.clone()], &mut out_r[range]);
+            let part = input.map(|(l, r)| (&l[range.clone()], &r[range.clone()]));
+            self.chunk(&mut out_l[range.clone()], &mut out_r[range], part);
             done += n;
         }
     }
 
-    fn chunk(&mut self, out_l: &mut [f32], out_r: &mut [f32]) {
+    fn chunk(&mut self, out_l: &mut [f32], out_r: &mut [f32], input: Option<(&[f32], &[f32])>) {
         let n = out_l.len();
         out_l.fill(0.0);
         out_r.fill(0.0);
@@ -247,6 +271,11 @@ impl Engine {
                     i.render(l, r);
                 }
             }
+            if let Some((in_l, in_r)) = input.filter(|_| self.input_track == Some(track.id)) {
+                l.iter_mut().zip(in_l).for_each(|(a, b)| *a += b);
+                r.iter_mut().zip(in_r).for_each(|(a, b)| *a += b);
+            }
+            track.state.chain.process(l, r, rate);
             mix_track(track, l, r, out_l, out_r, smooth);
         }
 

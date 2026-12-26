@@ -64,9 +64,14 @@ class EngineProcessor extends AudioWorkletProcessor {
     this.wasm.or_note_off(this.host, track, pitch);
   }
 
-  process(_inputs, [[left, right]]) {
+  inputTrack({ track }) {
+    this.wasm.or_set_input_track(this.host, track);
+  }
+
+  process([live], [[left, right]]) {
     const { wasm, host } = this;
-    wasm.or_process(host, left.length);
+    live.forEach((ch, i) => new Float32Array(wasm.memory.buffer, wasm.or_input(host, i), ch.length).set(ch));
+    wasm.or_process(host, left.length, live.length ? 1 : 0);
     left.set(new Float32Array(wasm.memory.buffer, wasm.or_output(host, 0), left.length));
     right.set(new Float32Array(wasm.memory.buffer, wasm.or_output(host, 1), left.length));
     if (++this.blocks % 8 === 0) {
