@@ -34,9 +34,7 @@ android {
     }
     signingConfigs {
         create("release") {
-            if (signing.isEmpty) {
-                initWith(getByName("debug"))
-            } else {
+            if (!signing.isEmpty) {
                 storeFile = file(signing.getProperty("storeFile"))
                 storePassword = signing.getProperty("password")
                 keyAlias = "openriff"
@@ -58,7 +56,7 @@ android {
             }
         }
         getByName("release") {
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.getByName(if (signing.isEmpty) "debug" else "release")
             optimization {
                enable = true
             }

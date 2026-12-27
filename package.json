@@ -10,6 +10,7 @@
     "wasm": "node scripts/build-wasm.mjs",
     "dev": "npm run wasm && npm run dev -w apps/web",
     "build": "npm run wasm && npm run build -w apps/web",
+    "tauri": "tauri",
     "desktop": "tauri dev",
     "desktop:build": "tauri build",
     "android:build": "tauri android build --apk --target aarch64 armv7",
