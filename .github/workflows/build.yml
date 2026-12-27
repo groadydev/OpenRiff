@@ -72,7 +72,7 @@ jobs:
       - name: Collect
         run: |
           mkdir out
-          find target -path '*/release/bundle/*' -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.app.tar.gz' -o -name '*.sig' \) -exec cp {} out/ \;
+          find target -path '*/release/bundle/*' -type f -name 'OpenRiff*' \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.app.tar.gz' -o -name '*.sig' \) -exec cp {} out/ \;
           ls -la out
       - uses: actions/upload-artifact@v7
         with: { name: '${{ matrix.name }}', path: out, if-no-files-found: error }
@@ -102,6 +102,7 @@ jobs:
           mkdir out
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           cp apps/desktop/gen/android/app/build/outputs/apk/universal/release/*.apk "out/OpenRiff_${version}_android.apk"
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/ | tail -1)aapt2" dump badging out/*.apk | grep -F "versionName='$version'"
           ls -la out
       - uses: actions/upload-artifact@v7
         with: { name: android, path: out, if-no-files-found: error }
@@ -124,6 +125,9 @@ jobs:
           mkdir out
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           find apps/desktop/gen/apple/build -name '*.ipa' | tee /dev/stderr | head -1 | xargs -I{} cp {} "out/OpenRiff_${version}_ios.ipa"
+          # AltStore refuses an app that says it's another version than the release.
+          unzip -p out/*.ipa 'Payload/*.app/Info.plist' > "$RUNNER_TEMP/Info.plist"
+          test "$(plutil -extract CFBundleShortVersionString raw "$RUNNER_TEMP/Info.plist")" = "$version"
           node scripts/pages.mjs out
           ls -la out
       - uses: actions/upload-artifact@v7

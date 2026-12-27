@@ -13,8 +13,8 @@
     "tauri": "tauri",
     "desktop": "tauri dev",
     "desktop:build": "tauri build",
-    "android:build": "tauri android build --apk --target aarch64 armv7",
-    "ios:build": "tauri ios build --ci --no-sign",
+    "android:build": "node scripts/phone.mjs android --apk --target aarch64 armv7",
+    "ios:build": "node scripts/phone.mjs ios --ci --no-sign",
     "test": "cargo test --workspace && npm test -w apps/web"
   },
   "devDependencies": {

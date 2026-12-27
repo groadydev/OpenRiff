@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p ios-screenshots
-npx tauri ios build --debug --ci --target aarch64-sim
+node scripts/phone.mjs ios --debug --ci --target aarch64-sim
 app=$(find apps/desktop/gen/apple/build -name '*.app' -path '*sim*' | head -1)
 device=$(xcrun simctl list devices available | grep -E '^ +iPhone' | head -1 | grep -oE '[0-9A-F-]{36}')
 xcrun simctl boot "$device"
