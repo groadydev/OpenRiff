@@ -96,7 +96,7 @@ jobs:
           echo "$ANDROID" | base64 -d > "$RUNNER_TEMP/android.jks"
           printf 'storeFile=%s\npassword=%s\n' "$RUNNER_TEMP/android.jks" "$PASSWORD" > apps/desktop/gen/android/keystore.properties
       # The build machines come with the NDK, Android's tools for languages like Rust.
-      - run: NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}" npm run android:build
+      - run: NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}" scripts/explain.sh npm run android:build
       - name: Collect
         run: |
           mkdir out
@@ -118,7 +118,7 @@ jobs:
       - run: npx tauri ios init --ci --skip-targets-install
       - run: npx tauri icon apps/desktop/icons/icon.png --ios-color '#000000'
       # Not signed: AltStore, SideStore and similar sign it with your own Apple account.
-      - run: npm run ios:build
+      - run: scripts/explain.sh npm run ios:build
       - name: Collect
         run: |
           mkdir out
@@ -129,7 +129,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: ios, path: out, if-no-files-found: error }
       - name: Try it on a simulated iPhone
-        run: scripts/try-ios.sh
+        run: scripts/explain.sh scripts/try-ios.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: ios-screenshots, path: ios-screenshots }
