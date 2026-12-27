@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { assistant, useAssistant, type Entry } from '../ai/assistant';
 import { openLink } from '../ai/login';
-import { APPS, isApp, serviceInfo, SERVICES, type ServiceId } from '../ai/services';
-import { inApp, isDesktop, isPhone } from '../audio/backend';
+import { APPS, isApp, serviceInfo, SERVICES, type Service, type ServiceId } from '../ai/services';
+import { inApp, isDesktop, isPhone, platform } from '../audio/backend';
 import { studio, useStudio } from '../studio';
 import { IconButton } from './common';
 import { Icon } from './icons';
@@ -72,7 +72,7 @@ function Chat({ onSetup }: { onSetup: () => void }) {
   );
 }
 
-function ModelPicker() {
+export function ModelPicker() {
   const connection = useAssistant((s) => s.connection)!;
   const models = useAssistant((s) => s.models);
   const { model } = connection;
@@ -130,11 +130,13 @@ function Text({ text }: { text: string }) {
 
 // --- Connecting -----------------------------------------------------------------
 
-function Setup({ onDone }: { onDone?: () => void }) {
+/** Ways to connect an AI. `back` says where `onDone` goes. */
+export function Setup({ onDone, back = 'Back to chat' }: { onDone?: () => void; back?: string }) {
   const connection = useAssistant((s) => s.connection);
   const connecting = useAssistant((s) => s.connecting);
   const problem = useAssistant((s) => s.problem);
-  const [service, setService] = useState<ServiceId>('claude');
+  const apps = useAssistant((s) => s.apps);
+  const [service, setService] = useState<ServiceId>('gemini');
   const [key, setKey] = useState('');
   const [url, setUrl] = useState('');
   const info = serviceInfo(service);
@@ -144,9 +146,14 @@ function Setup({ onDone }: { onDone?: () => void }) {
     was.current = connection;
   }, [connection, onDone]);
   const choose = (id: ServiceId) => { setService(id); setKey(''); setUrl(''); };
+  const keyBox = useRef<HTMLInputElement>(null);
+  const google = apps.includes('antigravity');
+  const group = (label: string, which: (s: Service) => boolean) => (
+    <optgroup label={label}>{SERVICES.filter(which).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</optgroup>
+  );
   return (
     <div className="finish assistant-setup">
-      {onDone && <button type="button" className="button small" onClick={onDone}><Icon name="back" />Back to chat</button>}
+      {onDone && <button type="button" className="button small" onClick={onDone}><Icon name="back" />{back}</button>}
       {connection
         ? <div className="connected">
             <span>Connected to <strong>{serviceInfo(connection.service).name}</strong></span>
@@ -155,25 +162,47 @@ function Setup({ onDone }: { onDone?: () => void }) {
         : <p>Connect an AI and tell it what you want. It can write beats and melodies, build whole songs, shape sounds, mix and master.</p>}
       {problem && <p className="problem" role="alert">{problem}</p>}
 
-      <h3>Use an AI app you have</h3>
-      {isDesktop ? <InstalledApps /> : <p className="hint">With the OpenRiff desktop app, you can chat here through Claude Code, Codex, Antigravity and others, with the plan you already have there.</p>}
-
-      <h3>Sign in</h3>
+      <h3>Free to start</h3>
+      {!inApp && <>
+        <button type="button" className="button primary finish-go" disabled={!!connecting || connection?.service === 'puter'} onClick={() => void assistant.signInWithPuter()}>
+          {connecting === 'puter' && <i className="spinner" />}{connection?.service === 'puter' ? 'Signed in with Puter' : 'Sign in with Puter'}
+        </button>
+        <p className="hint">Free, with no key to copy. A Puter account comes with some AI every month, from Claude, GPT, Gemini and others. The stronger the AI, the sooner it runs out.</p>
+      </>}
+      {isDesktop
+        ? <button type="button" className="button primary finish-go" disabled={!!connecting || connection?.service === 'antigravity'} onClick={() => void assistant.signInWithGoogle()}>
+            {connecting === 'antigravity' && <i className="spinner" />}{connection?.service === 'antigravity' ? 'Signed in with Google' : 'Sign in with Google'}
+          </button>
+        : <button type="button" className="button primary finish-go" disabled={!!connecting} onClick={() => {
+            choose('gemini');
+            requestAnimationFrame(() => keyBox.current?.focus());
+            void openLink(serviceInfo('gemini').keys!);
+          }}>Get Gemini with Google</button>}
+      {connecting === 'antigravity' && <div className="assistant-row"><span className="hint">If a Google page opens in your browser, sign in there.</span>
+        <button type="button" className="button small" onClick={() => void assistant.cancelSignIn()}>Cancel</button></div>}
+      <p className="hint">{isDesktop
+        ? 'For Gemini, with a free or paid Google account. It goes through Antigravity, Google\'s own AI app, so your Google sign-in stays with Google.'
+        : 'Google only allows signing in directly from the OpenRiff desktop app. Here, sign in on the Google page that opens, create a free key, copy it, and paste it below.'}</p>
+      {isDesktop && !google && <GetAntigravity />}
       <button type="button" className="button primary finish-go" disabled={!!connecting} onClick={() => void assistant.signInWithBrowser()}>
         {connecting === 'openrouter' && <i className="spinner" />}Sign in with OpenRouter
       </button>
       {inApp && connecting === 'openrouter' && <button type="button" className="button small" onClick={() => void assistant.cancelSignIn()}>Cancel</button>}
-      <p className="hint">One account gives you Claude, GPT, Gemini and hundreds of others. Some are free, and the rest you pay for as you go.</p>
+      <p className="hint">Its free AIs give you 50 requests a day, and a whole song takes many of them. Add credit to use hundreds of others, such as Claude, GPT and Gemini.</p>
+
+      <h3>Use an AI app you have</h3>
+      {isDesktop ? <InstalledApps /> : <p className="hint">With the OpenRiff desktop app, you can chat here through Claude Code, Codex, Antigravity and others, with the plan you already have there.</p>}
 
       <h3>Use your own key or a local AI</h3>
       <form onSubmit={(e) => { e.preventDefault(); void assistant.connect(service, key, info.url || url); }}>
         <select aria-label="AI service" value={service} onChange={(e) => choose(e.target.value as ServiceId)}>
-          <optgroup label="With a key">{SERVICES.filter((s) => !s.local).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</optgroup>
-          {!isPhone && <optgroup label="On this computer">{SERVICES.filter((s) => s.local).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</optgroup>}
+          {group('Free with a key', (s) => !!s.free && !s.local)}
+          {!isPhone && group('Free on this computer', (s) => !!s.local)}
+          {group('With a key', (s) => !s.free && !s.local)}
         </select>
         {!info.url && <input aria-label="Address" type="url" placeholder="https://example.com/v1" required value={url} onChange={(e) => setUrl(e.target.value)} />}
         {!info.local && <input aria-label={`${info.name} key`} type="password" autoComplete="off" spellCheck={false} placeholder={info.keys ? 'Paste your API key' : 'API key, if it needs one'}
-          required={!!info.keys} value={key} onChange={(e) => setKey(e.target.value)} />}
+          required={!!info.keys} ref={keyBox} value={key} onChange={(e) => setKey(e.target.value)} />}
         <div className="assistant-row">
           <button type="submit" className="button" disabled={!!connecting}>{connecting && connecting === service && <i className="spinner" />}Connect</button>
           {info.keys && <button type="button" className="link" onClick={() => void openLink(info.keys!)}>Get a key</button>}
@@ -188,6 +217,22 @@ function Setup({ onDone }: { onDone?: () => void }) {
         Your messages, and the song's tracks, notes, settings and lyrics, go to the AI you choose. Recordings never do.
         {connection && isApp(connection.service) ? '' : isDesktop ? " Your key is kept in your system's password store." : isPhone ? ' Your key is kept in this app on your phone.' : ' Your key is kept in this browser, so only connect on a device you trust.'} The AI service may charge you for use.
       </p>
+    </div>
+  );
+}
+
+/** How to install Google's app, with the commands from antigravity.google. */
+function GetAntigravity() {
+  const [copied, setCopied] = useState(false);
+  const windows = platform === 'windows';
+  const command = windows ? 'irm https://antigravity.google/cli/install.ps1 | iex' : 'curl -fsSL https://antigravity.google/cli/install.sh | bash';
+  return (
+    <div className="ai-app">
+      <div><span>The first time, install Antigravity</span>
+        <button type="button" className="button small" onClick={() => void navigator.clipboard.writeText(command).then(() => setCopied(true)).catch(() => studio.toast("Couldn't copy. Select the text and copy it yourself.", true))}>{copied ? 'Copied' : 'Copy'}</button>
+      </div>
+      <pre>{command}</pre>
+      <p className="hint">1. Open {windows ? 'PowerShell from the Start menu' : 'a terminal'}, paste this and press Enter.<br />2. When it's done, choose Sign in with Google.</p>
     </div>
   );
 }

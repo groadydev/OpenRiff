@@ -6,7 +6,12 @@ export interface SavedProject {
   id: string;
   saved: number;
   project: Project;
+  /** When it was put in the trash. */
+  deleted?: number;
 }
+/** How long deleted songs can be put back. */
+export const TRASH_DAYS = 30;
+
 interface SavedSample extends SampleData {
   id: string;
   saved: number;
@@ -41,10 +46,21 @@ export const saveProject = (project: Project) =>
 export const saveSample = (id: string, { rate, channels }: SampleData) =>
   run('samples', 'readwrite', (s) => s.put({ id, saved: Date.now(), rate, channels } satisfies SavedSample));
 
-export async function listProjects(): Promise<SavedProject[]> {
-  const all = await run<SavedProject[]>('projects', 'readonly', (s) => s.getAll());
-  return all.sort((a, b) => b.saved - a.saved);
+const allProjects = () => run<SavedProject[]>('projects', 'readonly', (s) => s.getAll());
+
+/** The songs, or the ones in the trash, newest first. */
+export async function listProjects(deleted = false): Promise<SavedProject[]> {
+  const all = (await allProjects()).filter((p) => !!p.deleted === deleted);
+  return all.sort((a, b) => (b.deleted ?? b.saved) - (a.deleted ?? a.saved));
 }
+
+const put = (entry: SavedProject) => run('projects', 'readwrite', (s) => s.put(entry));
+
+/** Changes the name, but not when the song was last worked on. */
+export const renameProject = (entry: SavedProject, name: string) => put({ ...entry, project: { ...entry.project, name } });
+
+export const trashProject = (entry: SavedProject) => put({ ...entry, deleted: Date.now() });
+export const restoreProject = ({ deleted: _, ...entry }: SavedProject) => put(entry);
 
 export async function loadSamples(project: Project): Promise<Map<string, SampleData>> {
   const out = new Map<string, SampleData>();
@@ -59,9 +75,12 @@ export async function deleteProject(id: string) {
   await run('projects', 'readwrite', (s) => s.delete(id));
 }
 
-/** Frees recordings no project uses. Recent ones stay, since another tab may be about to save them. */
+/** Empties old songs from the trash, and frees recordings no project uses. Recent ones stay, since another tab may be about to save them. */
 export async function cleanUp() {
-  const used = new Set((await listProjects()).flatMap((p) => [...sampleIds(p.project)]));
+  for (const p of await listProjects(true)) {
+    if (Date.now() - p.deleted! > TRASH_DAYS * 24 * 3600e3) await deleteProject(p.id);
+  }
+  const used = new Set((await allProjects()).flatMap((p) => [...sampleIds(p.project)]));
   const ids = await run<IDBValidKey[]>('samples', 'readonly', (s) => s.getAllKeys());
   for (const id of ids as string[]) {
     if (used.has(id)) continue;

@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
+import { assistant } from '../ai/assistant';
 import { activePanel, studio, useStudio } from '../studio';
 import { Arrange, zoomBy } from './Arrange';
 import { Field, IconButton, Menu } from './common';
 import { UpdateNotice } from './Update';
-import { DownloadDialog, ProjectsDialog, SettingsDialog, type DialogName } from './dialogs';
+import { DownloadDialog, SettingsDialog, type DialogName } from './dialogs';
+import { Home } from './Home';
 import { Icon } from './icons';
 import { BottomPanel, SidePanel, TabBar } from './Panels';
 import { pickFiles } from './NewTrack';
@@ -11,7 +13,7 @@ import { isTyping, useMidiInput } from './useNotes';
 import { MetronomeButton, PlayButton, RecordButton, RedoButton, StartButton, Transport, UndoButton } from './Transport';
 
 function shortcuts(e: KeyboardEvent) {
-  if (isTyping(e) || document.querySelector('dialog[open]')) return;
+  if (studio.state.home || isTyping(e) || document.querySelector('dialog[open]')) return;
   const mod = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
   const run = (fn: () => unknown) => {
@@ -63,6 +65,7 @@ function when(time: number) {
 
 export function App() {
   const [dialog, setDialog] = useState<DialogName | null>(null);
+  const home = useStudio((s) => s.home);
   const name = useStudio((s) => s.project.name);
   const unsaved = useStudio((s) => s.unsaved);
   const savedAt = useStudio((s) => s.savedAt);
@@ -77,7 +80,7 @@ export function App() {
     };
     // Space would otherwise also press whichever button was clicked last.
     const releaseSpace = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && !isTyping(e) && !document.querySelector('dialog[open]')) e.preventDefault();
+      if (e.code === 'Space' && !studio.state.home && !isTyping(e) && !document.querySelector('dialog[open]')) e.preventDefault();
     };
     addEventListener('keydown', shortcuts);
     addEventListener('keyup', releaseSpace);
@@ -89,9 +92,19 @@ export function App() {
     };
   }, []);
   useMidiInput();
-  useEffect(() => { document.title = `${name} – OpenRiff`; }, [name]);
+  useEffect(() => { document.title = home ? 'OpenRiff' : `${name} – OpenRiff`; }, [name, home]);
 
   const close = () => setDialog(null);
+  const overlays = (
+    <>
+      {dialog === 'download' && <DownloadDialog onClose={close} />}
+      {dialog === 'settings' && <SettingsDialog onClose={close} />}
+      <UpdateNotice />
+      {busy && <div className="toast" role="status"><i className="spinner" />{busy}…</div>}
+      {toast && !busy && <div className={`toast ${toast.error ? 'error' : ''}`} role={toast.error ? 'alert' : 'status'}>{toast.text}</div>}
+    </>
+  );
+  if (home) return <><Home onSettings={() => setDialog('settings')} />{overlays}</>;
   return (
     <div className={`app ${recording ? 'is-recording' : ''}`}>
       <header className="top">
@@ -101,16 +114,17 @@ export function App() {
               {(done) => {
                 const act = (fn: () => void) => () => { done(); fn(); };
                 return <>
-                  <button disabled={recording} onClick={act(() => void studio.newProject())}>New project</button>
-                  <button disabled={recording} onClick={act(() => setDialog('projects'))}>Open project</button>
+                  <button disabled={recording} onClick={act(() => void studio.goHome())}>All songs</button>
+                  <button disabled={recording} onClick={act(() => { assistant.stop(); void studio.newProject(); })}>New project</button>
                   <button disabled={recording} onClick={act(pickFiles)}>Import audio or MIDI</button>
                   <button disabled={recording} onClick={act(() => setDialog('download'))}>Download</button>
                   <button onClick={act(() => setDialog('settings'))}>Settings</button>
                 </>;
               }}
             </Menu>
-            <img src="./logo.svg" alt="" width={22} height={22} />
-            <span>OpenRiff</span>
+            <button type="button" className="to-home" title="All songs" aria-label="All songs" disabled={recording} onClick={() => void studio.goHome()}>
+              <Icon name="home" /><img src="./logo.svg" alt="" width={22} height={22} /><span>OpenRiff</span>
+            </button>
           </div>
           <Field className="project-name" label="Project name" value={name}
             onCommit={(v) => v.trim() && studio.edit((p) => ({ ...p, name: v.trim() }))} />
@@ -135,12 +149,7 @@ export function App() {
       <div className="phone-bar">
         <UndoButton /><StartButton /><RecordButton /><PlayButton /><MetronomeButton /><RedoButton />
       </div>
-      {dialog === 'projects' && <ProjectsDialog onClose={close} />}
-      {dialog === 'download' && <DownloadDialog onClose={close} />}
-      {dialog === 'settings' && <SettingsDialog onClose={close} />}
-      <UpdateNotice />
-      {busy && <div className="toast" role="status"><i className="spinner" />{busy}…</div>}
-      {toast && !busy && <div className={`toast ${toast.error ? 'error' : ''}`} role={toast.error ? 'alert' : 'status'}>{toast.text}</div>}
+      {overlays}
     </div>
   );
 }

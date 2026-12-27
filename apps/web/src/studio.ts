@@ -27,6 +27,8 @@ export interface Recording {
 }
 
 export interface State {
+  /** Whether the list of songs is showing instead of the open song. */
+  home: boolean;
   project: Project;
   selection: ReadonlySet<string>;
   trackId: string | null;
@@ -91,6 +93,7 @@ const LAST_KEY = 'openriff.last';
 
 class Studio {
   state: State = {
+    home: true,
     project: newProject(), selection: new Set(), trackId: null,
     playing: false, recording: null, metronome: false, countIn: true,
     cycle: { on: false, start: 0, end: 8 }, pxPerBeat: 32, snap: 1, panel: 'editor', side: null, collapsed: new Set(),
@@ -1245,16 +1248,51 @@ class Studio {
     if (missing) this.toast(`${missing} recording${missing > 1 ? 's are' : ' is'} missing from this project.`, true);
   }
 
+  async goHome() {
+    if (this.state.recording) return;
+    this.stop();
+    await this.save();
+    this.set({ home: true });
+  }
+
   async newProject() {
     if (this.state.recording) return;
     await this.save();
     await this.load(newProject(), new Map());
+    this.set({ home: false });
+  }
+
+  async renameSaved(entry: db.SavedProject, name: string) {
+    if (entry.id !== this.state.project.id) return db.renameProject(entry, name);
+    this.edit((p) => ({ ...p, name }));
+    await this.save();
+  }
+
+  async duplicateSaved({ project }: db.SavedProject) {
+    await db.saveProject({ ...project, id: newId(), name: `${project.name} (copy)` });
+  }
+
+  /** Puts a song in the trash. */
+  async trashSaved(entry: db.SavedProject) {
+    // Otherwise, saving the open song would bring it back.
+    if (entry.id === this.state.project.id) await this.load(newProject(), new Map());
+    await db.trashProject(entry);
+  }
+
+  async downloadSaved({ project }: db.SavedProject) {
+    await this.job('Packing the project', async () => {
+      if (await saveFile(`${project.name}.openriff`, packProject(project, await db.loadSamples(project)))) this.toast('Project file saved.');
+    });
   }
 
   async openSaved({ project, saved }: db.SavedProject) {
     if (this.state.recording) return;
     await this.save();
-    await this.job('Opening the project', async () => this.load(project, await db.loadSamples(project), saved));
+    await this.job('Opening the project', async () => {
+      // Another window can have saved a newer version of the open song.
+      if (project.id !== this.state.project.id || saved > (this.state.savedAt ?? 0)) await this.load(project, await db.loadSamples(project), saved);
+      this.set({ home: false });
+    });
   }
 
   async openFile(file: File) {
@@ -1265,6 +1303,7 @@ class Studio {
       for (const [id, s] of samples) await db.saveSample(id, s);
       await db.saveProject(project);
       await this.load(project, samples, Date.now());
+      this.set({ home: false });
     });
   }
 }

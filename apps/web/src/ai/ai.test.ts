@@ -42,12 +42,35 @@ vi.mock('@tauri-apps/api/core', () => {
   return { invoke, Channel };
 });
 
+/** Stands in for Puter's own code. */
+const puter = vi.hoisted(() => ({ signedIn: false, refuse: null as any, asked: [] as any[], turns: [] as any[][] }));
+vi.mock('@heyputer/puter.js', () => ({
+  puter: {
+    auth: {
+      isSignedIn: () => puter.signedIn,
+      signIn: async () => { if (puter.refuse) throw puter.refuse; puter.signedIn = true; },
+      signOut: () => { puter.signedIn = false; },
+    },
+    ai: {
+      listModels: async () => [
+        { id: 'claude-opus-5-6', name: 'Opus', provider: 'claude', release_date: '2026-11-01' }, { id: 'claude-haiku-5-5', name: 'Haiku', provider: 'claude', release_date: '2026-09-01' },
+        { id: 'x:claude-opus-5-6', provider: 'openrouter' }, { id: 'no-tools', provider: 'gemini', tool_call: false },
+      ],
+      chat: async (messages: any[], options: any) => {
+        puter.asked.push({ messages: structuredClone(messages), model: options.model });
+        const turn = puter.turns.shift()!;
+        return (async function* () { for (const part of turn) yield await part; })();
+      },
+    },
+  },
+}));
+
 const { studio } = await import('../studio');
 const { ACTIONS, perform, readPitch } = await import('./actions');
 const { check } = await import('./schema');
 const { McpServer } = await import('./mcp');
 const { assistant } = await import('./assistant');
-const { serviceInfo, listModels } = await import('./services');
+const { serviceInfo, listModels, preferredModel } = await import('./services');
 const { toEcho } = await import('./claude');
 const { isOurs } = await import('./agents');
 
@@ -255,6 +278,57 @@ describe('conversations', () => {
     expect([one.tool_call_id, two.tool_call_id]).toEqual(['a', 'b']);
   });
 
+  it('works with a free Puter account', async () => {
+    puter.refuse = { error: 'auth_window_closed', msg: 'x' };
+    await assistant.signInWithPuter();
+    expect(assistant.state).toMatchObject({ problem: 'The sign-in was cancelled.', connecting: null });
+    puter.refuse = null;
+    await assistant.signInWithPuter();
+    expect(assistant.state).toMatchObject({ problem: '', connection: { service: 'puter', model: { id: 'claude-haiku-5-5' } }, models: [{ id: 'claude-opus-5-6' }, { id: 'claude-haiku-5-5' }] });
+    puter.turns = [
+      [{ type: 'reasoning', reasoning: 'Hm' }, { type: 'reasoning_detail', detail: { type: 'thinking' } }, { type: 'text', text: 'Sure. ' },
+        { type: 'tool_use', id: 'a', name: 'set_song', input: { bpm: 100 } }, { type: 'tool_use', id: 'b', name: 'set_song', input: { key: 'A min' } }, { type: 'usage', finish_reason: 'tool_calls' }],
+      [{ type: 'text', text: 'Done.' }, { type: 'usage', finish_reason: 'stop' }],
+      [{ type: 'error', code: 'insufficient_funds', status: 402, message: 'x' }],
+    ];
+    await assistant.send('Faster');
+    expect(shown()).toEqual(['Sure. ', 'Set the tempo to 100', 'Set the key to A min', 'Done.']);
+    const [, , answer, one, two] = puter.asked[1].messages;
+    expect(answer).toEqual({ role: 'assistant', reasoning_details: [{ type: 'thinking' }], content: [
+      { type: 'text', text: 'Sure. ' }, { type: 'tool_use', id: 'a', name: 'set_song', input: '{"bpm":100}' }, { type: 'tool_use', id: 'b', name: 'set_song', input: '{"key":"A min"}' },
+    ] });
+    expect([one.tool_call_id, two.tool_call_id]).toEqual(['a', 'b']);
+    await assistant.send('More');
+    expect(last().problem).toContain("used up this month's free AI");
+    puter.turns = [[{ type: 'text', text: 'Well' }, new Promise(() => {})]];
+    const slow = assistant.send('Again');
+    await vi.waitFor(() => expect(shown()).toEqual(['Well']));
+    assistant.stop();
+    await slow;
+    expect(last().problem).toBe('Stopped.');
+    await assistant.disconnect();
+    expect(puter.signedIn).toBe(false);
+  });
+
+  it('starts with an AI that is free for those who never paid', async () => {
+    const answer = (body: object) => () => new Response(JSON.stringify(body));
+    const price = (prompt: string) => ({ prompt, completion: prompt });
+    const models = answer({ data: [
+      { id: 'anthropic/claude-opus-5.6', created: 3, supported_parameters: ['tools'], pricing: price('0.1') }, { id: 'new/one:free', created: 2, supported_parameters: ['tools'], pricing: price('0') },
+      { id: 'openrouter/free', created: 1, supported_parameters: ['tools'], pricing: price('0') },
+    ] });
+    for (const [is_free_tier, id] of [[true, 'openrouter/free'], [false, 'anthropic/claude-opus-5.6']] as const) {
+      pretend(answer({ data: { is_free_tier } }), models);
+      expect(preferredModel('openrouter', await listModels(serviceInfo('openrouter'), 'https://x.test', 'k'))!.id).toBe(id);
+    }
+    pretend(answer({ data: ['gemini-4-carbon', 'gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-3.8-flash-tts', 'gemini-4-live'].map((id) => ({ id: `models/${id}` })) }));
+    const gemini = await listModels(serviceInfo('gemini'), 'https://x.test', 'k');
+    expect(gemini.map((m) => [m.id, !!m.free])).toEqual([['gemini-4-carbon', false], ['gemini-3.8-flash', true], ['gemini-4-hydrogen', true]]);
+    expect(preferredModel('gemini', gemini)!.id).toBe('gemini-4-hydrogen');
+    pretend(answer({ models: [{ name: 'command-new', features: ['tools'] }, { name: 'command-old', features: [] }, { name: 'gone', is_deprecated: true }] }));
+    expect(await listModels(serviceInfo('cohere'), 'https://x.test', 'k')).toEqual([{ id: 'command-new', name: 'command-new', free: true }]);
+  });
+
   it("works with OpenAI's newer format", async () => {
     use('openai', 'gpt-x');
     const items = [{ type: 'reasoning', id: 'r', encrypted_content: 'zz' }, { type: 'function_call', id: 'f', call_id: 'c', name: 'set_song', arguments: '{"bpm":80}' }];
@@ -412,10 +486,14 @@ describe('chatting through AI apps', () => {
   it('works with apps that follow the common protocol, and keeps them to the song', async () => {
     const options = [{ optionId: 'always', kind: 'allow_always' }, { optionId: 'yes', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }];
     const update = (does: any, u: object) => does.say({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's', update: u } });
-    let signedIn = false;
+    let letIn = false;
+    let signedIn = false, methods: object[] = [];
+    const before = desktop.sent.length;
+    const since = (method: string) => desktop.sent.slice(before).filter((m) => m.method === method);
     desktop.app = async (m, does) => {
       const answer = (result: object) => does.say({ jsonrpc: '2.0', id: m.id, result });
-      if (m.method === 'initialize') answer({ protocolVersion: 1 });
+      if (m.method === 'initialize') answer({ protocolVersion: 1, authMethods: methods });
+      if (m.method === 'authenticate' && m.params.methodId === 'oauth-personal' && letIn) { signedIn = true; answer({}); }
       if (m.method === 'session/new' && !signedIn) does.say({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'Authentication required' } });
       else if (m.method === 'session/new') answer({ sessionId: 's', configOptions: [{ id: 'm', category: 'model', type: 'select', currentValue: 'b', options: [{ group: 'g', name: 'G', options: [{ value: 'a', name: 'A' }, { value: 'b', name: 'B' }] }] }] });
       if (m.method === 'session/set_config_option') answer({ configOptions: [] });
@@ -428,9 +506,18 @@ describe('chatting through AI apps', () => {
       answer({ stopReason: 'end_turn' });
     };
     await assistant.connect('antigravity', '', '');
-    expect(assistant.state.problem).toBe('Antigravity isn\'t signed in. Open a terminal, run "agy" and sign in there. Then try again.');
-    signedIn = true;
+    expect(assistant.state.problem).toBe('Antigravity isn\'t signed in. Choose "Sign in with Google" in the AI settings. Then try again.');
+    expect(since('authenticate')).toEqual([]);
+    methods = [{ id: 'oauth-personal', name: 'Continue with Google' }];
+    // The user closes the sign-in page.
+    const waiting = assistant.connect('antigravity', '', '');
+    await vi.waitFor(() => expect(since('authenticate')).toHaveLength(1));
+    await assistant.cancelSignIn();
+    await waiting;
+    expect(assistant.state).toMatchObject({ problem: 'The sign-in was cancelled.', connecting: null, connection: null });
+    letIn = true;
     await assistant.connect('antigravity', '', '');
+    expect(assistant.state.problem).toBe('');
     expect(assistant.state.models.map((x) => x.id)).toEqual(['b', 'a']);
     assistant.chooseModel('a');
     await assistant.send('Slower');
@@ -438,8 +525,17 @@ describe('chatting through AI apps', () => {
     expect(said('session/set_config_option')[0].params).toMatchObject({ configId: 'm', value: 'a' });
     const chosen = (id: string) => desktop.sent.find((m) => m.id === id).result.outcome.optionId;
     expect([chosen('ours'), chosen('theirs')]).toEqual(['yes', 'no']);
+    // Quickstart begins with a new song and chat, and doesn't show what it adds to the description.
+    const old = song().id;
+    studio.set({ home: true });
+    await assistant.quickstart('A slow waltz');
+    expect(song().id).not.toBe(old);
+    expect(song().bpm).toBe(66);
+    expect(studio.state).toMatchObject({ home: false, side: 'assistant' });
+    expect(assistant.state.entries[0]).toMatchObject({ from: 'user', parts: [{ text: 'A slow waltz' }] });
+    expect(said('session/prompt').at(-1)!.params.prompt[0].text).toMatch(/Make the whole song[\s\S]*A slow waltz/);
     await assistant.send('More');
-    expect(said('session/prompt').map((m) => m.params.prompt[0].text.includes('<instructions>'))).toEqual([true, false]);
+    expect(said('session/prompt').map((m) => m.params.prompt[0].text.includes('<instructions>'))).toEqual([true, true, false]);
     await assistant.disconnect();
   });
 

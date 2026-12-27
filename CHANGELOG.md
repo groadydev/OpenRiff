@@ -1,5 +1,12 @@
 # What's new
 
+## 0.2.0
+
+- A home screen with all your songs. Search them, sort them, rename them, copy them, and get deleted ones back for 30 days
+- Quickstart: describe how a song should sound, and an AI makes it
+- Sign in with Google to use Gemini in the desktop app
+- More free AIs: sign in with Puter in the browser version, or use a free Cohere key. Signing in with OpenRouter starts with a free AI if you have no credit there
+
 ## 0.1.0
 
 The first release.

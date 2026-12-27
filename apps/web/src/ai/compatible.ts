@@ -18,20 +18,32 @@ async function call(service: Service, url: string, key: string, signal?: AbortSi
   return response;
 }
 
-const NOT_FOR_CHAT = /embed|whisper|tts|audio|speech|transcri|realtime|image|imagen|dall-e|sora|veo|moderation|rerank|ocr|guard/i;
+const NOT_FOR_CHAT = /embed|whisper|tts|audio|speech|transcri|realtime|image|imagen|dall-e|sora|veo|moderation|rerank|ocr|guard|-live|robotics/i;
+
+/** What Google lets people use without paying. */
+const FREE_GEMINI = /^(gemini-(helium|4-hydrogen|3\.[68]-flash|3\.[15]-flash-lite|3-flash-preview)|gemma-4)/;
+/** Free ones on OpenRouter that are good at using tools. The last picks one by itself. */
+const FREE_START = ['z-ai/glm-5.3:free', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'openrouter/free'];
 
 export async function listCompatibleModels(service: Service, url: string, key: string): Promise<Model[]> {
   // OpenRouter shows its models to everyone, so check the key separately.
-  if (service.id === 'openrouter') await call(service, `${url}/key`, key);
+  const account = service.id === 'openrouter' ? (await (await call(service, `${url}/key`, key)).json()).data : null;
+  if (service.id === 'cohere') {
+    const { models } = await (await call(service, 'https://api.cohere.com/v1/models?endpoint=chat&page_size=1000', key)).json();
+    return models.filter((m: any) => !m.is_deprecated && (!m.features || m.features.includes('tools'))).map((m: any) => ({ id: m.name, name: m.name, free: true }));
+  }
   const body = await (await call(service, `${url}/models`, key)).json();
   const all: any[] = Array.isArray(body) ? body : body.data ?? [];
   if (service.id === 'openrouter') {
-    return all.filter((m) => m.supported_parameters?.includes('tools') && !/:batch$/.test(m.id))
+    const models: Model[] = all.filter((m) => m.supported_parameters?.includes('tools') && !/:batch$/.test(m.id))
       .sort((a, b) => b.created - a.created)
       .map((m) => ({ id: m.id, name: m.name ?? m.id, ...(Number(m.pricing?.prompt) === 0 && Number(m.pricing?.completion) === 0 && { free: true }) }));
+    // Someone who never paid can't use the others, so don't start with one of those.
+    const start = account?.is_free_tier && (FREE_START.map((id) => models.find((m) => m.id === id)).find((m) => m) ?? models.find((m) => m.free));
+    return models.map((m) => (m === start ? { ...m, start: true } : m));
   }
   const models = all.map((m) => ({ id: String(m.id).replace(/^models\//, ''), created: Number(m.created) || 0 })).filter((m) => !NOT_FOR_CHAT.test(m.id));
-  return models.filter((m) => service.id !== 'openai' || /^(gpt-[5-9]|o\d)/.test(m.id)).sort((a, b) => b.created - a.created).map(({ id }) => ({ id, name: id }));
+  return models.filter((m) => service.id !== 'openai' || /^(gpt-[5-9]|o\d)/.test(m.id)).sort((a, b) => b.created - a.created).map(({ id }) => ({ id, name: id, ...(service.id === 'gemini' && FREE_GEMINI.test(id) && { free: true }) }));
 }
 
 /** The format that OpenAI once introduced and most services now understand. */
@@ -59,6 +71,11 @@ export class ChatSession implements Session {
     for (const r of results) this.messages.push({ message: { role: 'tool', tool_call_id: r.id, content: r.text } });
   }
 
+  /** Sends the conversation, and gives the answer piece by piece. */
+  protected async *events(body: object, signal: AbortSignal): AsyncGenerator<any> {
+    yield* readEvents(await call(this.service, `${this.url}/chat/completions`, this.key, signal, body));
+  }
+
   async reply(on: Listener, signal: AbortSignal): Promise<Reply> {
     const messages = this.messages.map(({ by, message }) => {
       if (!by || by === this.model.id) return message;
@@ -66,19 +83,19 @@ export class ChatSession implements Session {
       const { reasoning_details: _, reasoning_content: __, ...rest } = message;
       return rest;
     });
-    const response = await call(this.service, `${this.url}/chat/completions`, this.key, signal, {
+    const events = this.events({
       model: this.model.id, stream: true, messages: [{ role: 'system', content: this.system }, ...messages],
       tools: ACTIONS.map((a) => ({ type: 'function', function: { name: a.name, description: a.description, parameters: a.input } })),
       // OpenRouter sets aside credit for the longest possible answer, and caches Claude's input on request.
       ...(this.service.id === 'openrouter' && { max_tokens: 32000, ...(this.model.id.startsWith('anthropic/') && { cache_control: { type: 'ephemeral' } }) }),
-    });
+    }, signal);
 
     let text = '';
     let thoughts = '';
     let reason = '';
     const details: any[] = [];
     const calls: any[] = [];
-    for await (const event of readEvents(response)) {
+    for await (const event of events) {
       if (event.error) throw explain(this.service, Number(event.error.code) || 500, errorDetail(JSON.stringify(event)));
       const choice = event.choices?.[0];
       if (!choice) continue;

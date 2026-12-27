@@ -3,7 +3,7 @@ import { inApp, isDesktop } from '../audio/backend';
 import type { Project } from '../model/types';
 import { studio } from '../studio';
 import { describeSong, perform, type Outcome } from './actions';
-import { SYSTEM } from './guide';
+import { QUICKSTART, SYSTEM } from './guide';
 import { loadConnection, saveConnection } from './keys';
 import { login, returnFromLogin } from './login';
 import { ABOUT, McpServer } from './mcp';
@@ -39,6 +39,8 @@ export interface AssistantState {
   apps: ServiceId[];
 }
 
+/** What was typed in Quickstart, kept while the browser is away signing in. */
+export const DRAFT_KEY = 'openriff.quickstart';
 const OPEN_KEY = 'openriff.mcp';
 /** Enough for a whole song, but not for running in circles all night. */
 const MOST_STEPS = 80;
@@ -54,6 +56,9 @@ class Assistant {
   private seen: Project | null = null;
   private count = 0;
   private loading: ServiceId | null = null;
+  private signingIn: AbortController | null = null;
+  /** The answer being worked on. */
+  private answering: Promise<void> = Promise.resolve();
 
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
@@ -81,18 +86,50 @@ class Assistant {
     try {
       const key = await returnFromLogin();
       if (key) {
-        studio.set({ side: 'assistant' });
+        this.showSetup();
         await this.connect('openrouter', key, this.signIn.url);
         return;
       }
     } catch (e) {
-      studio.set({ side: 'assistant' });
+      this.showSetup();
       this.set({ problem: message(e) });
     }
     const connection = await loadConnection();
     if (!connection) return;
     this.set({ connection });
     if (!isApp(connection.service)) await this.loadModels();
+  }
+
+  /** Goes back to where the user was connecting an AI: a song, or the start of a new one. */
+  private showSetup() {
+    if (!sessionStorage.getItem(DRAFT_KEY)) studio.set({ side: 'assistant', home: false });
+  }
+
+  /** Looks for AI apps again, after one was installed. */
+  async findApps() {
+    const apps = await (await import('./agents')).findApps() as ServiceId[];
+    this.set({ apps });
+    return apps;
+  }
+
+  /** Signs in through Google's own app, which is the only way Google allows. */
+  async signInWithGoogle() {
+    this.set({ connecting: 'antigravity', problem: '' });
+    const found = this.state.apps.includes('antigravity') || (await this.findApps().catch((): ServiceId[] => [])).includes('antigravity');
+    if (found) return this.connect('antigravity', '', '');
+    this.set({ connecting: null, problem: "Antigravity isn't installed yet. Follow the two steps below, then try again." });
+  }
+
+  /** Signs in to Puter in a window of its own, so the page stays where it is. */
+  async signInWithPuter() {
+    this.set({ connecting: 'puter', problem: '' });
+    try {
+      await (await import('./puter')).signInToPuter();
+    } catch (e) {
+      this.set({ connecting: null, problem: message(e) });
+      return;
+    }
+    await this.connect('puter', '', serviceInfo('puter').url);
   }
 
   /** Fills in the models to choose from. AI apps have to be started for that, so it waits until the chat is opened. */
@@ -119,17 +156,23 @@ class Assistant {
   }
 
   async cancelSignIn() {
+    if (this.signingIn) {
+      this.signingIn.abort();
+      return;
+    }
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('login_cancel');
   }
 
   async connect(service: ServiceId, key: string, url: string) {
     this.set({ connecting: service, problem: '' });
+    const signIn = new AbortController();
+    if (isApp(service)) this.signingIn = signIn;
     try {
       const address = url.trim().replace(/\/+$/, '');
       if (!isApp(service) && !/^https?:\/\/[^/]/.test(address)) throw new Error('Enter the full address, starting with https:// or http://.');
       const info = serviceInfo(service);
-      const models = await listModels(info, address, key.trim());
+      const models = await listModels(info, address, key.trim(), signIn.signal);
       const model = preferredModel(service, models);
       if (!model) throw new Error(info.local ? `${info.name} has no models yet. Download one there first.` : `${info.name} has no models for this key.`);
       const connection = { service, key: key.trim(), url: address, model };
@@ -137,13 +180,15 @@ class Assistant {
       this.newChat();
       this.set({ connection, models });
     } catch (e) {
-      this.set({ problem: message(e) });
+      this.set({ problem: signIn.signal.aborted ? 'The sign-in was cancelled.' : message(e) });
     } finally {
+      this.signingIn = null;
       this.set({ connecting: null });
     }
   }
 
   async disconnect() {
+    if (this.state.connection?.service === 'puter') await import('./puter').then((p) => p.signOutOfPuter()).catch(console.error);
     this.newChat();
     this.set({ connection: null, models: [], problem: '' });
     await saveConnection(null);
@@ -182,9 +227,22 @@ class Assistant {
     return `<song>\n${song.length > MOST_SONG ? 'The song has changed. It is long, so use get_song if you need it.' : song}${selected}\n</song>\n\n${text}`;
   }
 
-  async send(text: string) {
-    const { connection } = this.state;
-    if (!connection || this.state.working || !text.trim()) return;
+  /** Starts a new song and has the AI make it. */
+  async quickstart(idea: string) {
+    this.newChat();
+    await this.answering;
+    await studio.newProject();
+    studio.set({ side: 'assistant' });
+    await this.send(idea, QUICKSTART);
+  }
+
+  /** Sends a message. The AI also gets the `brief`, which isn't shown. */
+  send(text: string, brief = ''): Promise<void> {
+    if (!this.state.connection || this.state.working || !text.trim()) return Promise.resolve();
+    return (this.answering = this.converse(this.state.connection, text, brief));
+  }
+
+  private async converse(connection: Connection, text: string, brief: string) {
     this.add({ from: 'user', parts: [{ kind: 'text', text: text.trim() }] });
     const entry = this.add({ from: 'assistant', parts: [] });
     const stopper = new AbortController();
@@ -197,7 +255,7 @@ class Assistant {
       // An AI app that closed has forgotten everything.
       if (this.session?.ended) this.session = this.seen = null;
       const session = (this.session ??= await openSession(connection, SYSTEM));
-      session.say(this.withSong(text.trim()));
+      session.say(this.withSong(brief + text.trim()));
       problem = await this.work(session, entry, stopper.signal);
     } catch (e) {
       if (!stopper.signal.aborted) {
@@ -280,8 +338,10 @@ class Assistant {
         const servers = new Map<number, McpServer>();
         const channel = new Channel<{ app: number; id: number; line: string }>(async ({ app, id, line }) => {
           const server = servers.get(app) ?? new McpServer(async (name, action, input) => {
+            const before = studio.state.project;
             const outcome = await perform(action, input);
             this.fromApp(name, outcome);
+            if (studio.state.project !== before) studio.set({ home: false });
             return outcome;
           });
           servers.set(app, server);

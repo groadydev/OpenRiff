@@ -11,6 +11,8 @@ A free, open-source music studio for Windows, macOS, Linux, Android, iPhone and 
 - A drum machine with four sampled kits, 16 sounds, patterns up to four bars, and level, tuning and length for each drum
 - A piano roll for drawing, moving, resizing and quantizing notes, with velocity and in-key shading
 - One button that mixes your tracks and masters the song, in five styles, with a before and after switch and dials for the details
+- A home screen with all your songs, where deleted ones can be put back for 30 days
+- Quickstart: describe how a song should sound, and an AI makes it
 - An AI assistant that can do what you can: write beats, melodies and whole songs, shape sounds, mix and master. Use nearly any AI (see below)
 - Nine effects for any track: EQ, compressor, noise gate, de-esser, reverb, delay, chorus, distortion, and a guitar and bass amp
 - 24 effect presets, plus your own
@@ -78,11 +80,15 @@ The browser version is a set of static files, so any web host can serve it. Brow
 
 ## Using an AI
 
-Open **AI** at the bottom right, connect an AI, and tell it what you want. Everything it does shows up in your song, and **Undo this** takes back a whole answer. These are the ways to connect:
+For a whole new song, choose **New → Quickstart** on the home screen and describe exactly how it should sound.
+
+In a song, open **AI** at the bottom right, connect an AI, and tell it what you want. Everything it does shows up in your song, and **Undo this** takes back a whole answer. These are the ways to connect:
 
 - **An AI app you already have** (desktop app only). OpenRiff finds Claude Code, Codex, Antigravity, Gemini CLI, Cursor, GitHub Copilot, OpenCode, Goose and Grok Build on your computer, and you chat with them right in the sidebar. They use your own account and plan there, and OpenRiff never sees your sign-in. Claude Code and Codex get nothing but OpenRiff's tools. The others keep their own tools and settings, but OpenRiff turns down what they ask to do outside the song.
-- **Sign in** with [OpenRouter](https://openrouter.ai). One account gives you hundreds of AIs, some of them free.
-- **Your own key or a local AI.** OpenRiff works with Claude, OpenAI, Gemini, Grok, Mistral, DeepSeek and Groq, with Ollama and LM Studio on your computer, and with any other service that has an OpenAI-compatible address.
+- **Sign in with Google** for Gemini (desktop app only), with a free or paid account. Google only allows this through its own AI app, [Antigravity](https://antigravity.google), so OpenRiff shows how to install that first. In the browser and on phones, **Get Gemini with Google** opens the page where you sign in and create a key instead.
+- **Sign in with [Puter](https://puter.com)** (browser version only). It needs no key, and a free account comes with some AI every month.
+- **Sign in with [OpenRouter](https://openrouter.ai)**. One account gives you hundreds of AIs. The free ones allow 50 requests a day, and a whole song takes many of them.
+- **Your own key or a local AI.** Gemini and Cohere have free keys, and Ollama and LM Studio are free on your own computer. OpenRiff also works with Claude, OpenAI, Grok, Mistral, DeepSeek and Groq, and with any other service that has an OpenAI-compatible address.
 
 If you'd rather stay in an app such as Claude Desktop, turn on **Let AI apps control OpenRiff** in the AI settings of the desktop app and follow the steps there. It uses the [Model Context Protocol](https://modelcontextprotocol.io) (MCP).
 

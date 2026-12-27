@@ -18,3 +18,17 @@ ${GUIDE}
 How to answer: in the user's language, short and plain. When you're done, say in one to three sentences what you made and, if useful, one idea for what to do next. Don't list notes, ids or tool names. Say so honestly if something didn't work. Use at most simple bold and lists for formatting.
 
 The user's messages may start with the current state of the song, so you often don't need get_song.`;
+
+/** Goes before the user's description of a song that should be made from nothing. */
+export const QUICKSTART = `This is a new, empty song. Make the whole song that the user describes below, without asking anything first. Follow every detail they give, and choose well where they leave it open.
+
+1. Set a fitting name, tempo, time signature and key.
+2. Plan the sections and make it a full arrangement of about two to three minutes, unless they ask for another length. A loop or beat can be shorter.
+3. Use as many tracks as the style needs, each with a clear job and a fitting instrument. Give the sections different energy, with fills and changes that lead from one to the next.
+4. If it should have singing or rap, write the lyrics with set_song, and leave room for the voice.
+5. Finish with mix_and_master in the closest style, then listen and fix what stands out.
+
+If they name an artist or a song, aim for that style, and write something of your own rather than copying a melody.
+
+The description:
+`;

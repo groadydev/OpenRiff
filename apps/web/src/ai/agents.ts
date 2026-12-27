@@ -52,6 +52,8 @@ export async function findApps(): Promise<string[]> {
 const PATIENCE = 45_000;
 /** How long an app gets to stop by itself. */
 const GRACE = 4_000;
+/** How long the user gets to sign in. */
+const SIGN_IN = 600_000;
 
 const signedOut = (service: Service) => new ServiceError(`${service.name} isn't signed in. ${service.signIn} Then try again.`);
 
@@ -69,6 +71,9 @@ export abstract class AppSession implements Session {
   /** Fails when the app closes. */
   private broken = new Promise<never>((_, reject) => { this.failed = reject; });
   private started: Promise<void> | null = null;
+  private late: ReturnType<typeof setTimeout> | undefined;
+  /** Whether the app may open its sign-in page if it has to. */
+  maySignIn = false;
 
   constructor(protected service: Service, public model: Model, protected system: string, private opener: Opener = openApp) {
     this.broken.catch(() => {});
@@ -120,9 +125,14 @@ export abstract class AppSession implements Session {
     }).catch((e) => { throw new ServiceError(`Couldn't start ${this.service.name}. ${e instanceof Error ? e.message : e}`); });
     this.app = app;
     if (this.ended) return app.close();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new ServiceError(`${this.service.name} took too long to start. Check that it works by itself, then try again.`)), PATIENCE); });
-    await this.or(Promise.race([this.prepare(), late])).finally(() => clearTimeout(timer));
+    this.within(PATIENCE, `${this.service.name} took too long to start. Check that it works by itself, then try again.`);
+    await this.or(this.prepare()).finally(() => clearTimeout(this.late));
+  }
+
+  /** Gives up on starting after a while. */
+  protected within(time: number, problem: string) {
+    clearTimeout(this.late);
+    this.late = setTimeout(() => this.fail(new ServiceError(problem)), time);
   }
 
   private fail(e: Error) {
@@ -381,13 +391,22 @@ class AcpSession extends RpcSession {
   private tools = new Map<string, any>();
 
   protected async prepare() {
-    const { protocolVersion } = await this.ask('initialize', {
+    const { protocolVersion, authMethods } = await this.ask('initialize', {
       protocolVersion: 1, clientInfo: CLIENT, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
     });
     if (protocolVersion !== 1) throw new ServiceError(`This version of ${this.service.name} doesn't work with OpenRiff yet.`);
     const { command, args, folder } = this.app!;
-    const session = await this.ask('session/new', { cwd: folder, mcpServers: [{ name: 'openriff', command, args, env: [] }] })
-      .catch((e) => { throw e.code === -32000 ? signedOut(this.service) : e; });
+    const open = () => this.ask('session/new', { cwd: folder, mcpServers: [{ name: 'openriff', command, args, env: [] }] });
+    const session = await open().catch(async (e) => {
+      if (e.code !== -32000) throw e;
+      const methodId = this.service.signInMethod;
+      if (!this.maySignIn || !authMethods?.some((m: any) => m.id === methodId)) throw signedOut(this.service);
+      // The app opens its sign-in page in the browser, and keeps the sign-in to itself.
+      this.within(SIGN_IN, 'The sign-in took too long. Try again.');
+      await this.ask('authenticate', { methodId });
+      this.within(PATIENCE, `${this.service.name} took too long to start. Try again.`);
+      return open();
+    });
     this.session = session.sessionId;
     const option = session.configOptions?.find((o: any) => o.category === 'model' && o.type === 'select');
     if (option) {
@@ -444,9 +463,11 @@ export function openAppSession(service: Service, model: Model, system: string, o
   return new Kind(service, model, system, open);
 }
 
-/** Checks that an app works and is signed in, and lists its models. */
-export async function listAppModels(service: Service, open?: Opener): Promise<Model[]> {
+/** Checks that an app works and is signed in, and lists its models. With `signIn`, it may ask the user to sign in, until that is aborted. */
+export async function listAppModels(service: Service, signIn?: AbortSignal, open?: Opener): Promise<Model[]> {
   const session = openAppSession(service, { id: '', name: '' }, '', open);
+  session.maySignIn = !!signIn;
+  signIn?.addEventListener('abort', () => session.close(), { once: true });
   try {
     await session.start();
     return session.models;
