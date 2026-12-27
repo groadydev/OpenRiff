@@ -12,6 +12,8 @@
     "build": "npm run wasm && npm run build -w apps/web",
     "desktop": "tauri dev",
     "desktop:build": "tauri build",
+    "android:build": "tauri android build --apk --target aarch64 armv7",
+    "ios:build": "tauri ios build --ci --no-sign",
     "test": "cargo test --workspace && npm test -w apps/web"
   },
   "devDependencies": {

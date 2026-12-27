@@ -4,7 +4,7 @@ use std::f32::consts::TAU;
 const RATE: f32 = 48_000.0;
 
 /// Sensible settings for every effect, in the order of its number.
-const TYPICAL: [&[f32]; 8] = [
+const TYPICAL: [&[f32]; 10] = [
     &[80.0, 3.0, -2.0, 1000.0, 3.0],
     &[-20.0, 4.0, 10.0, 120.0, 4.0],
     &[-45.0, 120.0, -80.0],
@@ -13,8 +13,10 @@ const TYPICAL: [&[f32]; 8] = [
     &[0.8, 0.5, 0.5],
     &[18.0, 0.0, 0.6, 0.0, 1.0],
     &[0.4, 0.0, 0.0, 0.0, 0.0, 0.0],
+    &[6000.0, 0.5, 8.0],
+    &[0.0, 1.0, -1.0, 1.0, 0.5, 0.3, 1.15, 6.0, -1.0],
 ];
-const HIGHEST: [&[f32]; 8] = [
+const HIGHEST: [&[f32]; 10] = [
     &[1000.0, 24.0, 24.0, 12_000.0, 24.0],
     &[-60.0, 30.0, 0.05, 5.0, 24.0],
     &[0.0, 2000.0, 0.0],
@@ -23,6 +25,8 @@ const HIGHEST: [&[f32]; 8] = [
     &[12.0, 1.0, 1.0],
     &[60.0, 2.0, 1.0, 24.0, 1.0],
     &[1.0, 24.0, 24.0, 24.0, 2.0, 24.0],
+    &[12_000.0, 1.0, 24.0],
+    &[60.0, 12.0, 12.0, 12.0, 1.0, 1.0, 2.0, 36.0, 0.0],
 ];
 
 fn params(values: &[f32]) -> Params {
@@ -179,11 +183,11 @@ fn switching_and_turning_knobs_never_clicks() {
     let input = sine(200.0, 0.5, 48_000);
     // The biggest step the sine itself makes.
     let natural = 0.5 * TAU * 200.0 / RATE;
-    for kind in [1u32, 4, 5, 6] {
+    for kind in [1u32, 4, 5, 6, 9] {
         let values = TYPICAL[kind as usize - 1];
         let mut other = params(values);
         other.iter_mut().for_each(|v| *v *= 0.6);
-        let slot = |on, p| Slot { id: 1, on, params: p, effect: create(kind, &p, RATE), wet: if on { 1.0 } else { 0.0 } };
+        let slot = |on, p| Slot { id: 1, kind, on, params: p, effect: create(kind, &p, RATE), wet: if on { 1.0 } else { 0.0 } };
         let mut chain = Chain { slots: vec![slot(true, params(values))], quiet: 0 };
         let (mut l, mut r) = (input.clone(), input.clone());
         for (i, (l, r)) in l.chunks_mut(CHUNK).zip(r.chunks_mut(CHUNK)).enumerate() {
@@ -196,6 +200,51 @@ fn switching_and_turning_knobs_never_clicks() {
         }
         let step = l.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
         assert!(step < natural * 3.0, "effect {kind} jumps {step}, the tone only {natural}");
+    }
+}
+
+#[test]
+fn master_never_passes_its_ceiling() {
+    // Loud noise bursts, and a tone whose real peaks fall between the samples.
+    let bursts: Vec<f32> = noise(96_000).iter().enumerate().map(|(i, v)| if i / 6000 % 3 == 0 { v * 3.0 } else { v * 0.05 }).collect();
+    let between: Vec<f32> = (0..96_000).map(|i| (i as f32 * TAU / 4.0 + TAU / 8.0).sin() * 0.9).collect();
+    for input in [bursts, between] {
+        let (l, _) = through(&mut *make(10, &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 12.0, -1.0]), &input);
+        let mut up = blocks::Oversampled::new(RATE);
+        let highest = std::cell::Cell::new(0f32);
+        for v in &l[9600..] {
+            assert!(v.abs() <= blocks::db(-1.0) + 1e-6);
+            up.run(0, *v, |x| { highest.set(highest.get().max(x.abs())); x });
+        }
+        assert!(to_db(highest.get()) < 0.0, "{} dB between samples", to_db(highest.get()));
+    }
+}
+
+#[test]
+fn neutral_master_only_delays() {
+    let neutral = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    for hz in [60.0, 140.0, 1000.0, 3000.0, 12_000.0] {
+        assert!(gain_at(&mut *make(10, &neutral), hz, 0.3).abs() < 0.15, "{hz}");
+    }
+    let mut click = vec![0.0; 4800];
+    click[0] = 0.5;
+    let (l, _) = through(&mut *make(10, &neutral), &click);
+    let loudest = (0..l.len()).max_by(|a, b| l[*a].abs().total_cmp(&l[*b].abs())).unwrap();
+    // The split between the bands smears a click by a sample.
+    assert!(loudest.abs_diff(master::delay_frames(RATE)) <= 1, "{loudest}");
+    // Glue turns loud parts down more than quiet ones.
+    let glued = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0];
+    let (loud, quiet) = (gain_at(&mut *make(10, &glued), 1000.0, 0.5), gain_at(&mut *make(10, &glued), 1000.0, 0.02));
+    assert!(quiet.abs() < 0.2 && (-9.0..-4.0).contains(&loud), "{quiet} {loud}");
+}
+
+#[test]
+fn de_esser_only_turns_down_harsh_sounds() {
+    let settings = &[6000.0, 0.5, 8.0];
+    assert!(gain_at(&mut *make(9, settings), 400.0, 0.3).abs() < 0.05);
+    for level in [0.3, 0.01] {
+        let hiss = gain_at(&mut *make(9, settings), 9000.0, level);
+        assert!((-9.0..-5.0).contains(&hiss), "{hiss}");
     }
 }
 

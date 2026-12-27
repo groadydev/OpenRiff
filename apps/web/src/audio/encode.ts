@@ -1,11 +1,12 @@
 import { effectInfo, engineParams, isEffectOn } from '../model/effects';
+import { engineMaster, MASTER_ENGINE_ID } from '../model/master';
 import { isAudible } from '../model/project';
 import { DEFAULT_PAD, instrumentInfo, isDrums, PADS } from '../model/instruments';
 import { SOUNDS, soundKey } from '../model/sounds';
 import type { Project, Region, Track } from '../model/types';
 
 /** Must match `VERSION` in `crates/engine/src/arrangement.rs`. */
-const VERSION = 4;
+const VERSION = 5;
 
 const numbers = new Map<string, number>();
 
@@ -18,7 +19,12 @@ export function numericId(id: string): number {
 
 /** Flattens a project into the number list that `Arrangement::decode` reads. */
 export function encodeProject(p: Project): Float64Array<ArrayBuffer> {
-  const out: number[] = [VERSION, p.bpm, 4 / p.beatUnit, p.beatsPerBar, p.masterVolume, p.tracks.length];
+  const out: number[] = [VERSION, p.bpm, 4 / p.beatUnit, p.beatsPerBar, p.masterVolume];
+  if (p.master) {
+    const params = engineMaster(p.master);
+    out.push(1, numericId(p.master.id), MASTER_ENGINE_ID, p.master.on ? 1 : 0, params.length, ...params);
+  } else out.push(0);
+  out.push(p.tracks.length);
   for (const t of p.tracks) {
     out.push(numericId(t.id), t.kind === 'audio' ? 0 : 1, t.volume, t.pan, isAudible(t, p) ? 1 : 0);
     if (t.kind === 'midi') encodeInstrument(t, out);

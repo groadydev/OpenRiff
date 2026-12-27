@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { activePanel, studio, useStudio } from '../studio';
 import { Arrange, zoomBy } from './Arrange';
 import { Field, IconButton, Menu } from './common';
+import { UpdateNotice } from './Update';
 import { DownloadDialog, ProjectsDialog, SettingsDialog, type DialogName } from './dialogs';
 import { Icon } from './icons';
 import { BottomPanel, SidePanel, TabBar } from './Panels';
@@ -137,6 +138,7 @@ export function App() {
       {dialog === 'projects' && <ProjectsDialog onClose={close} />}
       {dialog === 'download' && <DownloadDialog onClose={close} />}
       {dialog === 'settings' && <SettingsDialog onClose={close} />}
+      <UpdateNotice />
       {busy && <div className="toast" role="status"><i className="spinner" />{busy}…</div>}
       {toast && !busy && <div className={`toast ${toast.error ? 'error' : ''}`} role={toast.error ? 'alert' : 'status'}>{toast.text}</div>}
     </div>

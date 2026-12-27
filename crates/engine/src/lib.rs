@@ -52,6 +52,8 @@ pub struct Engine {
     master_peak: [f32; 2],
     left: Vec<f32>,
     right: Vec<f32>,
+    /// Whether anything has played yet.
+    used: bool,
     /// The track that live input plays through.
     input_track: Option<u32>,
 }
@@ -72,6 +74,7 @@ impl Engine {
             master_peak: [0.0; 2],
             left: vec![0.0; CHUNK],
             right: vec![0.0; CHUNK],
+            used: false,
             input_track: None,
         }
     }
@@ -101,6 +104,12 @@ impl Engine {
                 }
             }
         }
+        if self.used {
+            next.master.take_over(&mut old.master);
+        } else {
+            // Nothing to glide from yet.
+            self.master_gain = next.master_gain;
+        }
         // Keep the playhead on the same beat when the tempo changes.
         if next.frames_per_beat != old.frames_per_beat {
             let ratio = next.frames_per_beat / old.frames_per_beat;
@@ -115,6 +124,11 @@ impl Engine {
     /// Whether an effect is in use, for `Arrangement::decode`.
     pub fn has_effect(&self, track: u32, effect: u32) -> bool {
         self.arrangement.effect_ids().any(|ids| ids == (track, effect))
+    }
+
+    /// How many frames the sound lags behind the position, because of the master.
+    pub fn delay(&self) -> usize {
+        self.arrangement.delay(self.sample_rate)
     }
 
     /// Chooses the track that live input plays through, with its effects and volume.
@@ -210,6 +224,7 @@ impl Engine {
 
     /// The same, with live input of the same length to play through a track.
     pub fn process_with_input(&mut self, out_l: &mut [f32], out_r: &mut [f32], input: Option<(&[f32], &[f32])>) {
+        self.used = true;
         let total = out_l.len().min(out_r.len());
         let mut done = 0;
         while done < total {
@@ -279,6 +294,7 @@ impl Engine {
             mix_track(track, l, r, out_l, out_r, smooth);
         }
 
+        self.arrangement.master.process(out_l, out_r, rate);
         for (a, b) in out_l.iter_mut().zip(out_r.iter_mut()) {
             self.master_gain += (self.arrangement.master_gain - self.master_gain) * smooth;
             *a *= self.master_gain;
@@ -308,19 +324,21 @@ impl Engine {
     fn clicks(&mut self, out_l: &mut [f32], out_r: &mut [f32]) {
         let rate = self.sample_rate as f32;
         let n = out_l.len() as i64;
-        let audible = self.metronome || self.position < self.audible_from;
+        // The clicks skip the master, so they wait for it.
+        let position = self.position - self.delay() as i64;
+        let audible = self.metronome || position < self.audible_from;
         let mut start = None;
         if self.transport == Transport::Playing && audible {
             let step = self.arrangement.click_beats * self.arrangement.frames_per_beat;
-            let mut k = (self.position as f64 / step).floor() as i64;
+            let mut k = (position as f64 / step).floor() as i64;
             loop {
                 let at = (k as f64 * step).round() as i64;
-                if at >= self.position + n {
+                if at >= position + n {
                     break;
                 }
-                if at >= self.position {
+                if at >= position {
                     let accent = k.rem_euclid(self.arrangement.clicks_per_bar as i64) == 0;
-                    start = Some(((at - self.position) as usize, accent));
+                    start = Some(((at - position) as usize, accent));
                 }
                 k += 1;
             }
@@ -350,12 +368,12 @@ pub fn render(
     frames: usize,
 ) -> (Vec<f32>, Vec<f32>) {
     let mut engine = Engine::new(sample_rate);
-    engine.master_gain = arrangement.master_gain;
     engine.set_arrangement(arrangement);
     engine.play(start_beat, 0.0);
-    let (mut l, mut r) = (vec![0.0; frames], vec![0.0; frames]);
+    let delay = engine.delay();
+    let (mut l, mut r) = (vec![0.0; frames + delay], vec![0.0; frames + delay]);
     engine.process(&mut l, &mut r);
-    (l, r)
+    (l.split_off(delay), r.split_off(delay))
 }
 
 fn trigger_notes(track: &mut Track, pos: i64, n: usize) {

@@ -1,6 +1,6 @@
 # OpenRiff
 
-A free, open-source music studio that runs in your browser and as a desktop app. If you know BandLab, you'll know your way around.
+A free, open-source music studio for Windows, macOS, Linux, Android, iPhone and the browser. If you know BandLab, you'll know your way around.
 
 ## What works today
 
@@ -10,7 +10,9 @@ A free, open-source music studio that runs in your browser and as a desktop app.
 - 18 instruments, played from your computer keyboard or a MIDI keyboard: 11 recorded from real ones (grand piano, guitar, bass, harp, strings, brass, organ, mallets and more) and 7 synthesizers
 - A drum machine with four sampled kits, 16 sounds, patterns up to four bars, and level, tuning and length for each drum
 - A piano roll for drawing, moving, resizing and quantizing notes, with velocity and in-key shading
-- Eight effects for any track: EQ, compressor, noise gate, reverb, delay, chorus, distortion, and a guitar and bass amp
+- One button that mixes your tracks and masters the song, in five styles, with a before and after switch and dials for the details
+- An AI assistant that can do what you can: write beats, melodies and whole songs, shape sounds, mix and master. Use nearly any AI (see below)
+- Nine effects for any track: EQ, compressor, noise gate, de-esser, reverb, delay, chorus, distortion, and a guitar and bass amp
 - 24 effect presets, plus your own
 - Guitar and bass tracks that start with an amp, and monitoring that plays you live through the track's effects
 - Importing audio (WAV, MP3, OGG, FLAC, M4A) and MIDI files, also by drag and drop
@@ -18,10 +20,39 @@ A free, open-source music studio that runs in your browser and as a desktop app.
 - Lyrics and notes, saved with the project
 - Undo and redo, automatic saving, and project files you can share
 - Downloading a mixdown, every track, or a single track as WAV
+- Updating from inside the app
 
 The recordings are part of the app, about 19 MB in total. The browser version loads each instrument's the first time you use it.
 
-Next up: automation, AutoPitch, mastering, and collaboration.
+Next up: automation, AutoPitch, and collaboration.
+
+## Getting it
+
+Every version is on the [releases page](https://github.com/groadydev/OpenRiff/releases).
+
+| System | File | Good to know |
+| --- | --- | --- |
+| Windows | `-setup.exe` | Windows may warn that it doesn't know the publisher. Choose **More info**, then **Run anyway**. |
+| macOS 11 or newer | `.dmg` | Apple hasn't checked the app, so the first time you have to allow it under **System Settings → Privacy & Security**. |
+| Linux | `.AppImage` or `.deb` | |
+| Android 8 or newer | `_android.apk` | Your phone asks you to allow installing apps from your browser. |
+| iPhone and iPad, iOS 16.4 or newer | `_ios.ipa` | Apple doesn't let you open this file directly. Install it with [AltStore](https://altstore.io) or [SideStore](https://sidestore.io), which sign it with your own Apple account. |
+
+For AltStore and SideStore, you can add this source instead of downloading the file:
+
+```
+https://github.com/groadydev/OpenRiff/releases/latest/download/altstore.json
+```
+
+### Updates
+
+OpenRiff looks for a new version when it opens, and once a day after that. It asks GitHub for this and sends nothing about you or your songs. When there is one, choose **Update**. You can also look yourself, or turn this off, under **Menu → Settings**.
+
+- **Windows, macOS and Linux** download and install the new version. On Linux, this works with both files.
+- **Android** downloads it, then Android asks whether to install it.
+- **iPhones** don't let an app replace itself. OpenRiff downloads its new interface and audio engine instead, which is nearly all of the app. Now and then a version needs a new app too, and then **Get it** takes you to the download.
+
+Your song is saved first, and updates that aren't signed with OpenRiff's own key are refused.
 
 ## Running it
 
@@ -36,10 +67,26 @@ npm run desktop        # desktop app
 npm test               # all tests
 
 npm run build          # browser version, into apps/web/dist
-npm run desktop:build  # desktop installers, into target/release/bundle
+npm run desktop:build  # an installer for your system, into target/release/bundle
+npm run android:build  # Android app
+npm run ios:build      # iPhone app, on a Mac, after `npx tauri ios init`
 ```
 
+The phone apps need [Tauri's requirements for phones](https://tauri.app/start/prerequisites/#configure-for-mobile-targets), including Android NDK 27. An Android app you build yourself gets a test signature, so it can't update one from the releases page.
+
 The browser version is a set of static files, so any web host can serve it. Browsers only allow recording on `https` or `localhost`.
+
+## Using an AI
+
+Open **AI** at the bottom right, connect an AI, and tell it what you want. Everything it does shows up in your song, and **Undo this** takes back a whole answer. These are the ways to connect:
+
+- **An AI app you already have** (desktop app only). OpenRiff finds Claude Code, Codex, Antigravity, Gemini CLI, Cursor, GitHub Copilot, OpenCode, Goose and Grok Build on your computer, and you chat with them right in the sidebar. They use your own account and plan there, and OpenRiff never sees your sign-in. Claude Code and Codex get nothing but OpenRiff's tools. The others keep their own tools and settings, but OpenRiff turns down what they ask to do outside the song.
+- **Sign in** with [OpenRouter](https://openrouter.ai). One account gives you hundreds of AIs, some of them free.
+- **Your own key or a local AI.** OpenRiff works with Claude, OpenAI, Gemini, Grok, Mistral, DeepSeek and Groq, with Ollama and LM Studio on your computer, and with any other service that has an OpenAI-compatible address.
+
+If you'd rather stay in an app such as Claude Desktop, turn on **Let AI apps control OpenRiff** in the AI settings of the desktop app and follow the steps there. It uses the [Model Context Protocol](https://modelcontextprotocol.io) (MCP).
+
+The AI you choose gets your messages and the song's tracks, notes, settings and lyrics, but never your recordings. The desktop app keeps your key in the system's password store. The browser version keeps it in the browser, so only connect there on a device you trust.
 
 ## How it fits together
 
@@ -48,10 +95,32 @@ The browser version is a set of static files, so any web host can serve it. Brow
 | `crates/engine` | The audio engine: plays, mixes and renders. Plain Rust with no dependencies. |
 | `crates/engine-wasm` | Wraps the engine for the browser's audio thread. |
 | `apps/web` | The interface (React), project model and files. Used by both versions. |
-| `apps/desktop` | The desktop app (Tauri), which runs the engine natively on your sound card. |
+| `apps/web/src/ai` | The AI assistant. `actions.ts` has everything an AI can do, for both the sidebar and MCP. |
+| `apps/desktop` | The apps (Tauri). On computers they run the engine natively on your sound card. On phones the interface runs it, as in the browser. |
+| `apps/desktop/src/update.rs` | Updating. `pages.rs` next to it does the iPhone part. |
 | `tools/sounds` | Makes the instruments in `apps/web/public/sounds` from the original recordings. You only need it to change them. |
 
-Both versions run the same engine and interface. `apps/web/src/audio/backend.ts` is the line between them: `web.ts` and `native.ts` are its two implementations.
+They all run the same engine and interface. `apps/web/src/audio/backend.ts` is the line between them: `web.ts` and `native.ts` are its two implementations.
+
+## Making a release
+
+GitHub builds every system on each push to `main` (see `.github/workflows/build.yml`). To make a release:
+
+1. Change `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, write what's new in `CHANGELOG.md`, and push. OpenRiff shows that text with the update.
+2. Push a tag with the same version, for example `git tag v0.2.0` and `git push origin v0.2.0`.
+3. GitHub makes a draft release with everything signed. Check it and publish it. From then on, OpenRiff offers it to everyone.
+
+If the interface needs something new from the Rust side, raise `SHELL` in `apps/desktop/src/pages.rs` too. That keeps older iPhone apps from getting pages they can't run.
+
+Releases are signed with keys that only the project's owner has. They go in the repository's settings under **Secrets and variables → Actions**:
+
+| Secret | What it is |
+| --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY` | The contents of the private key from `npx tauri signer generate`. Its public half is in `apps/desktop/tauri.conf.json`. |
+| `ANDROID_KEYSTORE` | The Android keystore, as base64. Its key is called `openriff`. |
+| `ANDROID_KEYSTORE_PASSWORD` | The keystore's password. |
+
+Keep a copy of them somewhere safe. Apps that people have installed only accept updates signed with the same keys.
 
 ## Keyboard shortcuts
 

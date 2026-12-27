@@ -5,13 +5,17 @@
 
 mod blocks;
 mod dynamics;
+pub(crate) mod master;
 mod space;
 mod tone;
 
 use crate::CHUNK;
 
-pub(crate) const MAX_PARAMS: usize = 8;
+pub(crate) const MAX_PARAMS: usize = 10;
 pub(crate) type Params = [f32; MAX_PARAMS];
+
+/// The number of the effect that finishes the whole mix.
+pub(crate) const MASTER: u32 = 10;
 
 /// Time an effect takes to switch on or off.
 const SWITCH_SECONDS: f32 = 0.01;
@@ -37,6 +41,8 @@ pub(crate) fn create(kind: u32, params: &Params, rate: f32) -> Option<Box<dyn Ef
         6 => Box::new(space::Chorus::new(rate)),
         7 => Box::new(tone::Distortion::new(rate)),
         8 => Box::new(tone::Amp::new(rate)),
+        9 => Box::new(dynamics::DeEsser::new(rate)),
+        MASTER => Box::new(master::Master::new(rate)),
         _ => return None,
     };
     effect.configure(params);
@@ -45,6 +51,7 @@ pub(crate) fn create(kind: u32, params: &Params, rate: f32) -> Option<Box<dyn Ef
 
 pub(crate) struct Slot {
     pub id: u32,
+    pub kind: u32,
     pub on: bool,
     pub params: Params,
     /// `None` until it's taken over from the arrangement before.

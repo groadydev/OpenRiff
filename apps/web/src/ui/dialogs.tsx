@@ -5,6 +5,7 @@ import { studio, useStudio } from '../studio';
 import { Dialog, Field, readNumber } from './common';
 import { DeviceSelect } from './InputPanel';
 import { pickFiles } from './NewTrack';
+import { UpdateSettings } from './Update';
 
 export type DialogName = 'projects' | 'download' | 'settings';
 
@@ -90,6 +91,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           onCommit={(v) => { const ms = readNumber(v, -500, 500); if (ms !== null) studio.saveSettings({ latencyMs: ms }); }} />
       </label>
       <p className="hint">OpenRiff already corrects for your sound card's delay. If takes still sound late, raise this. If they sound early, lower it.</p>
+      <UpdateSettings />
     </Dialog>
   );
 }

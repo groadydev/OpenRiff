@@ -81,6 +81,9 @@ export const EFFECTS: EffectInfo[] = [
     choice('cabinet', 'Speaker', 0, ['Guitar', 'Bass', 'None']),
     share('gain', 'Gain', 0.35), boost('bass', 'Bass', 12), boost('mid', 'Middle', 12), boost('treble', 'Treble', 12), boost('level', 'Level', 18),
   ] },
+  { type: 'de-esser', name: 'De-esser', about: 'Softens sharp S sounds in vocals', engineId: 9, params: [
+    range('frequency', 'Above', 6000, 3000, 12000, hz, true), share('sensitivity', 'Sensitivity', 0.5), range('range', 'Range', 7, 0, 18, db),
+  ] },
 ];
 
 const BY_TYPE = new Map(EFFECTS.map((e) => [e.type, e]));

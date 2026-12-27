@@ -1,3 +1,4 @@
+import { isPhone } from '../audio/backend';
 import { studio } from '../studio';
 import { Icon } from './icons';
 
@@ -27,7 +28,7 @@ export function Welcome() {
         <h1>New Track</h1>
         <NewTrackList />
         <button type="button" className="button" onClick={pickFiles}><Icon name="import" />Import Audio/MIDI</button>
-        <p>You can also drop files anywhere here.</p>
+        {!isPhone && <p>You can also drop files anywhere here.</p>}
       </div>
     </div>
   );

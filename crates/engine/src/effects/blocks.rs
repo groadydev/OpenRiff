@@ -99,6 +99,12 @@ impl Shape {
         Self::of((1.0 + c) / 2.0, -1.0 - c, (1.0 + c) / 2.0, 1.0 + a, -2.0 * c, 1.0 - a)
     }
 
+    /// Changes only the phase, like a low-pass and high-pass twice over added together.
+    pub fn all_pass(hz: f32, q: f32, rate: f32) -> Self {
+        let (c, a) = Self::angle(hz, q, rate);
+        Self::of(1.0 - a, -2.0 * c, 1.0 + a, 1.0 + a, -2.0 * c, 1.0 - a)
+    }
+
     pub fn peak(hz: f32, q: f32, gain_db: f32, rate: f32) -> Self {
         let (c, a) = Self::angle(hz, q, rate);
         let g = 10f64.powf(gain_db as f64 / 40.0);

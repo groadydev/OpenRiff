@@ -61,7 +61,7 @@ export interface Instrument {
   pads?: Record<number, PadSettings>;
 }
 
-export type EffectType = 'eq' | 'compressor' | 'gate' | 'reverb' | 'delay' | 'chorus' | 'distortion' | 'amp';
+export type EffectType = 'eq' | 'compressor' | 'gate' | 'reverb' | 'delay' | 'chorus' | 'distortion' | 'amp' | 'de-esser';
 
 export interface Effect {
   id: string;
@@ -69,6 +69,23 @@ export interface Effect {
   on: boolean;
   /** Settings by name, as listed in `effects.ts`. */
   params: Record<string, number>;
+  /** Added by automatic mixing, which also replaces it. */
+  auto?: boolean;
+}
+
+/** What a track does in the song. */
+export type Role = 'vocal' | 'drums' | 'bass' | 'guitar' | 'keys' | 'lead' | 'pad' | 'music';
+
+/** The final touch on the whole mix. */
+export interface Master {
+  id: string;
+  on: boolean;
+  /** One of `MASTER_STYLES`. */
+  style: string;
+  /** Decibels, except glue and warmth (0 to 1) and width (0 to 2). */
+  params: Record<'trim' | 'low' | 'body' | 'high' | 'glue' | 'warmth' | 'width' | 'loudness' | 'ceiling', number>;
+  /** How it came out, until something is changed: loudness in LUFS and peak in dB. */
+  result?: { lufs: number; peak: number };
 }
 
 export interface Track {
@@ -86,6 +103,8 @@ export interface Track {
   instrument?: Instrument;
   /** What an audio track is meant for, if not voice. */
   source?: 'guitar' | 'bass';
+  /** Set by the user, or by listening to an audio track. */
+  role?: Role;
   /** In the order the sound passes through them. */
   effects?: Effect[];
   /** Skips all effects, keeping their own switches. */
@@ -105,6 +124,7 @@ export interface Project {
   beatsPerBar: number;
   beatUnit: number;
   masterVolume: number;
+  master?: Master;
   /** Musical key, e.g. "G min". */
   key?: string;
   /** Lyrics and notes. */

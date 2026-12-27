@@ -77,7 +77,13 @@ export interface AudioBackend {
   ): Promise<SampleData>;
 }
 
-export const isDesktop = '__TAURI_INTERNALS__' in window;
+/** Set by the apps before the page loads: `windows`, `macos`, `linux`, `android` or `ios`. */
+export const platform = (window as { __OPENRIFF_PLATFORM__?: string }).__OPENRIFF_PLATFORM__ ?? 'web';
+/** Any of the apps, instead of a browser. */
+export const inApp = '__TAURI_INTERNALS__' in window;
+export const isPhone = platform === 'android' || platform === 'ios';
+/** The apps for computers, which play sound themselves. On phones, that works as in a browser. */
+export const isDesktop = inApp && !isPhone;
 
 export async function createBackend(): Promise<{ backend: AudioBackend; problem?: string }> {
   let problem: string | undefined;

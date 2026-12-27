@@ -2,6 +2,7 @@ import { zipSync } from 'fflate';
 import { useSyncExternalStore } from 'react';
 import { createBackend, isDesktop, type AudioBackend, type InputDevice, type Status } from './audio/backend';
 import { encodeProject, numericId } from './audio/encode';
+import type { Analysis } from './audio/analysis';
 import * as db from './files/db';
 import { parseMidi } from './files/midi';
 import { fromProgram, instrumentInfo } from './model/instruments';
@@ -10,12 +11,14 @@ import { packProject, unpackProject } from './files/projectFile';
 import { saveFile } from './files/save';
 import { encodeWav, type WavFormat } from './files/wav';
 import { effectsTail, withReverb, type Preset } from './model/effects';
+import { adjustLoudness, fitMaster, MASTER_DELAY, masterStyle, type MasterParams } from './model/master';
+import { heardRole, knownRole, mixEffects, mixPans, mixVolumes, ownEffects } from './model/mixing';
 import {
   audioRegion, barBeats, flatMapRegions, isAudible, mapTrack, midiRegion, newAmpTrack, newProject, newTrack,
   projectEnd, sampleIds, sampleSeconds,
 } from './model/project';
 import { carve, endBeat, mergeMidi, newId, slice } from './model/regions';
-import type { Effect, Instrument, MidiRegion, Note, Project, Region, SampleData, Track, TrackKind } from './model/types';
+import type { Effect, Instrument, Master, MidiRegion, Note, Project, Region, SampleData, Track, TrackKind } from './model/types';
 
 export interface Recording {
   trackId: string;
@@ -38,7 +41,7 @@ export interface State {
   /** The panel below the timeline. */
   panel: 'instrument' | 'editor' | 'effects' | null;
   /** The panel to the right of it. */
-  side: 'notes' | 'shortcuts' | null;
+  side: 'assistant' | 'finish' | 'notes' | 'shortcuts' | null;
   /** Tracks shown as a thin row. */
   collapsed: ReadonlySet<string>;
   canUndo: boolean;
@@ -61,6 +64,9 @@ export interface State {
   hearing: boolean;
   /** Whether the input is heard live. */
   monitoring: boolean;
+  /** Whether the sound from before the last automatic mix or master is playing, to compare. */
+  comparing: boolean;
+  canCompare: boolean;
   /** Instruments whose recordings are still loading. */
   loading: ReadonlySet<string>;
 }
@@ -89,7 +95,7 @@ class Studio {
     playing: false, recording: null, metronome: false, countIn: true,
     cycle: { on: false, start: 0, end: 8 }, pxPerBeat: 32, snap: 1, panel: 'editor', side: null, collapsed: new Set(),
     canUndo: false, canRedo: false, unsaved: false, savedAt: null, busy: null, toast: null, ready: false, held: new Set(), midiDevice: '',
-    inputs: [], testing: false, hearing: false, monitoring: false, loading: new Set(),
+    inputs: [], testing: false, hearing: false, monitoring: false, loading: new Set(), comparing: false, canCompare: false,
   };
   settings: Settings = { inputId: '', inputChannel: 1, inputDb: 0, latencyMs: 0, presets: [], ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') };
   backend: AudioBackend | null = null;
@@ -103,6 +109,8 @@ class Studio {
   private redoStack: Project[] = [];
   private lastKey = '';
   private lastEdit = 0;
+  /** Whether several changes are being joined into one. */
+  private joining = false;
   private gesture: Project | null = null;
   private clipboard: { track: number; region: Region }[] = [];
   private status: Status & { at: number } = { beat: 0, peaks: [], at: 0 };
@@ -112,6 +120,10 @@ class Studio {
   private playedFrom = 0;
   /** Recordings the engine has, or that are on their way to it. */
   private sounds = new Map<string, Promise<void>>();
+  /** The project before the last automatic mix or master. */
+  private unfinished: Project | null = null;
+  /** The latest mix that was mastered. */
+  private lastMix: { tracks: Track[]; bpm: number; audio: SampleData; mix: Analysis } | null = null;
   private saveTimer = 0;
   private toastTimer = 0;
   private syncQueued = false;
@@ -187,8 +199,23 @@ class Studio {
 
   private remember(p: Project) {
     this.undoStack.push(p);
-    if (this.undoStack.length > HISTORY) this.undoStack.shift();
+    if (this.undoStack.length > HISTORY && !this.joining) this.undoStack.shift();
     this.redoStack = [];
+  }
+
+  /** Until the returned function is called, changes add up to a single one to undo. */
+  joinEdits(): () => void {
+    const before = this.state.project;
+    this.joining = true;
+    this.lastKey = '';
+    return () => {
+      this.joining = false;
+      this.lastKey = '';
+      const at = this.undoStack.lastIndexOf(before);
+      if (at >= 0) this.undoStack.length = at + 1;
+      this.undoStack.splice(0, this.undoStack.length - HISTORY);
+      this.set({ canUndo: this.undoStack.length > 0 });
+    };
   }
 
   private setProject(project: Project) {
@@ -201,6 +228,7 @@ class Studio {
       canUndo: this.undoStack.length > 0,
       canRedo: this.redoStack.length > 0,
       unsaved: true,
+      comparing: false,
     });
     this.sync();
     clearTimeout(this.saveTimer);
@@ -247,7 +275,8 @@ class Studio {
     this.syncQueued = true;
     queueMicrotask(() => {
       this.syncQueued = false;
-      const { project, recording } = this.state;
+      const { recording, comparing } = this.state;
+      const project = comparing ? this.before() : this.state.project;
       // Whatever is being recorded over stays silent.
       const p = recording
         ? mapTrack(project, recording.trackId, (t) => ({ ...t, regions: carve(t.regions, recording.start, Infinity, project.bpm) }))
@@ -283,6 +312,15 @@ class Studio {
         this.toast(`Couldn't load the ${instrumentInfo({ id } as Instrument).name.toLowerCase()} sounds. Check your connection and choose the instrument again.`, true);
       }).finally(() => this.set({ loading: new Set([...this.state.loading].filter((x) => x !== id || (this.sounds.get(id) ?? load) !== load)) }));
     }
+  }
+
+  /** Sounds kept while mixing, which needs the same ones many times. */
+  private kept: Map<string, Promise<SampleData>> | null = null;
+
+  private keptSound(id: string) {
+    const sound = this.kept?.get(id) ?? this.readSound(id);
+    this.kept?.set(id, sound);
+    return sound;
   }
 
   private async readSound(id: string): Promise<SampleData> {
@@ -355,12 +393,16 @@ class Studio {
   savePreset(trackId: string, name: string) {
     const track = this.state.project.tracks.find((t) => t.id === trackId);
     if (!track?.effects?.length) return;
+    this.updateTrack(trackId, { preset: this.addPreset(name, track.effects) });
+    this.toast('Preset saved.');
+  }
+
+  addPreset(name: string, from: Effect[]) {
     const { presets } = this.settings;
     const id = presets.find((p) => p.name === name)?.id ?? newId();
-    const effects = track.effects.map(({ type, on, params }) => ({ type, on, params }));
+    const effects = from.map(({ type, on, params }) => ({ type, on, params }));
     this.saveSettings({ presets: [...presets.filter((p) => p.id !== id), { id, name, group: '', effects }].sort((a, b) => a.name.localeCompare(b.name)) });
-    this.updateTrack(trackId, { preset: id });
-    this.toast('Preset saved.');
+    return id;
   }
 
   /** Tracks that use it keep their effects. */
@@ -498,7 +540,7 @@ class Studio {
       const start = regions[0].start;
       const end = Math.max(...regions.map((r) => endBeat(r, project.bpm)));
       const neutral: Track = { ...track, volume: 1, pan: 0, muted: false, soloed: false, effects: undefined, regions };
-      const audio = await this.render({ ...project, masterVolume: 1, tracks: [neutral] }, start, end);
+      const audio = await this.render({ ...project, masterVolume: 1, master: undefined, tracks: [neutral] }, start, end);
       const mono = regions.every((r) => r.kind === 'audio' && this.samples.get(r.sampleId)?.channels.length === 1);
       const id = await this.addSample(mono ? { ...audio, channels: [audio.channels[0]] } : audio);
       replace(audioRegion(id, sampleSeconds(audio), regions[0].name, start));
@@ -538,7 +580,12 @@ class Studio {
 
   /** The beat being heard right now, which lags behind the engine. */
   private heardBeat() {
-    return this.beat() - ((this.backend?.outputDelay() ?? 0) * this.state.project.bpm) / 60;
+    return this.beat() - (((this.backend?.outputDelay() ?? 0) + this.masterDelay()) * this.state.project.bpm) / 60;
+  }
+
+  private masterDelay() {
+    const { project, comparing } = this.state;
+    return project.master?.on && !comparing ? MASTER_DELAY : 0;
   }
 
   /** Where to draw the playhead, so that it moves with the sound. */
@@ -808,7 +855,7 @@ class Studio {
     const beatSeconds = 60 / project.bpm;
     if (take && end > rec.start) {
       const lead = countIn ? barBeats(project) * beatSeconds : 0;
-      const skip = lead - take.offset + this.settings.latencyMs / 1000;
+      const skip = lead - (take.offset - this.masterDelay()) + this.settings.latencyMs / 1000;
       const total = sampleSeconds(take.sample);
       const clipStart = Math.max(0, skip);
       const start = rec.start + Math.max(0, -skip) / beatSeconds;
@@ -970,7 +1017,7 @@ class Studio {
     // The desktop engine renders with the recordings it already has.
     await Promise.all([...soundsUsed(project)].map(async (id) => {
       if (isDesktop) await this.sounds.get(id);
-      else samples.set(numericId(soundKey(id)), await this.readSound(id));
+      else samples.set(numericId(soundKey(id)), await this.keptSound(id));
     }));
     const { rate } = this.backend!;
     const frames = Math.max(1, Math.round((((endBeat - startBeat) * 60) / project.bpm + tail) * rate));
@@ -980,6 +1027,136 @@ class Studio {
   /** Extra time for the last notes, echoes and reverb to ring out. */
   private tail = (p: Project) =>
     Math.max(0, ...p.tracks.filter((t) => t.regions.length).map((t) => (t.kind === 'midi' ? 4 : 0) + effectsTail(t, p)));
+
+  // --- Mixing and mastering --------------------------------------------------
+
+  /** Measures how a project sounds. */
+  listen(project: Project): Promise<Analysis> {
+    return this.render(project, 0, projectEnd(project), 1).then(analyzeAside);
+  }
+
+  /** Sets every track's volume, position and effects from what it is and how it sounds. */
+  private async mixed(project: Project): Promise<Project> {
+    const alone = (t: Track, effects: Effect[]): Project =>
+      ({ ...project, master: undefined, masterVolume: 1, tracks: [{ ...t, volume: 1, pan: 0, muted: false, soloed: false, effectsOff: false, effects }] });
+    const tracks = project.tracks.filter((t) => t.regions.length && !t.muted);
+    const dry = await inTurns(tracks, (t) => this.listen(alone(t, ownEffects(t))));
+    const heard = tracks.flatMap((track, i) => (dry[i].lufs > -65 ? [{ track, sound: dry[i], role: knownRole(track) ?? heardRole(dry[i]) }] : []));
+    const roles = heard.map((h) => h.role);
+    const effects = heard.map((h) => mixEffects(h.track, h.role, h.sound, roles));
+    const wet = await inTurns(heard, (h, i) => this.listen(alone(h.track, effects[i])));
+    const volumes = mixVolumes(heard.map((h, i) => ({ role: h.role, lufs: wet[i].lufs })));
+    const pans = mixPans(roles);
+    return heard.reduce((p, { track, role }, i) => mapTrack(p, track.id, (t) => ({
+      ...t, volume: volumes[i], pan: pans[i], effects: effects[i], effectsOff: false,
+      ...(t.kind === 'audio' && { role }),
+    })), project);
+  }
+
+  /** Fits a master to the mix as it sounds now. */
+  private async mastered(project: Project, styleId: string): Promise<Project> {
+    const whole = { ...project, masterVolume: 1, master: undefined, tracks: project.tracks.map((t) => ({ ...t, soloed: false })) };
+    const style = masterStyle(styleId);
+    // Trying another style on the same mix needn't play every track again.
+    const { tracks, bpm } = project;
+    if (this.lastMix?.tracks !== tracks || this.lastMix.bpm !== bpm) {
+      const audio = await this.render(whole, 0, projectEnd(project), 1);
+      this.lastMix = { tracks, bpm, audio, mix: await analyzeAside(audio) };
+    }
+    const { audio, mix } = this.lastMix;
+    if (mix.lufs < -65) throw new Error('The song is silent, so there is nothing to master.');
+    // Fitted on the loudest part, to save time.
+    const part = loudestPart(audio, 40);
+    const partMix = part === audio ? mix : await analyzeAside(part);
+    const id = project.master?.id ?? newId();
+    const make = (params: MasterParams): Master => ({ id, on: true, style: style.id, params });
+    let params = fitMaster(style, mix);
+    const correct = (heard: number) => {
+      const next = adjustLoudness(style, mix, params, heard);
+      const done = Math.abs(next.loudness - params.loudness) < 0.15;
+      params = next;
+      return done;
+    };
+    await this.withMix(part, async (hear) => {
+      for (let i = 0; i < 5; i++) {
+        const { lufs } = await hear(make(params));
+        if (correct(lufs - (partMix.lufs - mix.lufs))) break;
+      }
+    });
+    const result = await this.withMix(audio, async (hear) => {
+      const first = await hear(make(params));
+      return correct(first.lufs) ? first : hear(make(params));
+    });
+    return { ...project, master: { ...make(params), result: { lufs: result.lufs, peak: result.peak } } };
+  }
+
+  /** Lends the engine a finished mix, to hear it through different masters without playing every track again. */
+  private async withMix<T>(audio: SampleData, fn: (hear: (master: Master) => Promise<Analysis>) => Promise<T>): Promise<T> {
+    const id = newId();
+    const seconds = sampleSeconds(audio);
+    const base = newProject();
+    const track = { ...newTrack('audio', base), regions: [audioRegion(id, seconds, '', 0)] };
+    const beats = (seconds * base.bpm) / 60;
+    this.samples.set(id, audio);
+    if (isDesktop) this.backend!.addSample(numericId(id), audio);
+    try {
+      return await fn((master) => this.render({ ...base, master, tracks: [track] }, 0, beats).then(analyzeAside));
+    } finally {
+      this.samples.delete(id);
+      if (isDesktop) this.backend!.dropSample(numericId(id));
+    }
+  }
+
+  /** Mixes the tracks, masters the song, or both, as one step to undo. */
+  async finish({ mix, style }: { mix: boolean; style?: string }) {
+    if (this.state.busy || this.state.recording) return;
+    const { project } = this.state;
+    if (!project.tracks.some((t) => t.regions.length && !t.muted)) {
+      this.toast('Add some music first. There is nothing to mix yet.');
+      return;
+    }
+    const done = await this.job(mix ? 'Mixing your tracks' : 'Mastering your song', async () => {
+      this.kept = new Map();
+      const balanced = mix ? await this.mixed(project) : project;
+      if (!style) return balanced;
+      this.set({ busy: 'Mastering your song' });
+      return this.mastered(balanced, style);
+    });
+    this.kept = null;
+    if (!done) return;
+    if (this.state.project !== project) {
+      this.toast('The song changed in the meantime, so nothing was applied. Try again.', true);
+      return;
+    }
+    // Trying other styles or mixing again keeps comparing with the original.
+    const raw = !project.master && !project.tracks.some((t) => t.effects?.some((e) => e.auto));
+    if (raw || !this.unfinished) this.unfinished = { ...project, master: undefined };
+    this.edit(() => done);
+    this.set({ canCompare: true });
+  }
+
+  /** The song as it is now, but with the sound from before it was finished. */
+  private before(): Project {
+    const { project } = this.state;
+    const old = this.unfinished;
+    if (!old) return project;
+    return {
+      ...project, master: old.master,
+      tracks: project.tracks.map((t) => {
+        const was = old.tracks.find((o) => o.id === t.id);
+        return was ? { ...t, volume: was.volume, pan: was.pan, effects: was.effects, effectsOff: was.effectsOff } : t;
+      }),
+    };
+  }
+
+  compare(comparing: boolean) {
+    this.set({ comparing });
+    this.sync();
+  }
+
+  updateMaster(patch: Partial<MasterParams>, key?: string) {
+    this.edit((p) => (p.master ? { ...p, master: { ...p.master, params: { ...p.master.params, ...patch }, result: undefined } } : p), key);
+  }
 
   async downloadMix(format: WavFormat) {
     await this.job('Mixing down', async () => {
@@ -995,7 +1172,7 @@ class Studio {
 
   private stem(track: Track, format: WavFormat) {
     const { project } = this.state;
-    const only = { ...project, masterVolume: 1, tracks: [{ ...track, muted: false, soloed: false }] };
+    const only = { ...project, masterVolume: 1, master: undefined, tracks: [{ ...track, muted: false, soloed: false }] };
     return this.render(only, 0, projectEnd(project), this.tail(project)).then((a) => encodeWav(a, format));
   }
 
@@ -1057,7 +1234,9 @@ class Studio {
     }
     this.undoStack = [];
     this.redoStack = [];
-    this.set({ project, selection: new Set(), trackId: project.tracks[0]?.id ?? null, canUndo: false, canRedo: false, unsaved: false, savedAt, collapsed: new Set() });
+    this.unfinished = null;
+    this.lastMix = null;
+    this.set({ project, selection: new Set(), trackId: project.tracks[0]?.id ?? null, canUndo: false, canRedo: false, comparing: false, canCompare: false, unsaved: false, savedAt, collapsed: new Set() });
     localStorage.setItem(LAST_KEY, project.id);
     this.setCycle({ on: false });
     this.sync();
@@ -1088,6 +1267,46 @@ class Studio {
       await this.load(project, samples, Date.now());
     });
   }
+}
+
+/** Measures a sound without holding up the interface. */
+function analyzeAside(audio: SampleData): Promise<Analysis> {
+  const worker = new Worker(new URL('./audio/analysis.worker.ts', import.meta.url), { type: 'module' });
+  return new Promise<Analysis>((resolve, reject) => {
+    worker.onmessage = ({ data }) => resolve(data);
+    worker.onerror = (e) => reject(new Error(e.message || "Couldn't analyze the sound."));
+    worker.postMessage(audio);
+  }).finally(() => worker.terminate());
+}
+
+/** The `seconds` with the most energy, or everything if it's hardly longer. */
+function loudestPart(audio: SampleData, seconds: number): SampleData {
+  const { rate, channels } = audio;
+  const total = Math.floor(channels[0].length / rate);
+  if (total < seconds * 1.3) return audio;
+  const energy = Array.from({ length: total }, (_, s) => {
+    let sum = 0;
+    for (const ch of channels) for (let i = s * rate; i < (s + 1) * rate; i += 7) sum += ch[i] * ch[i];
+    return sum;
+  });
+  let sum = energy.slice(0, seconds).reduce((a, b) => a + b, 0);
+  let best = { sum, at: 0 };
+  for (let s = 1; s + seconds <= total; s++) {
+    sum += energy[s + seconds - 1] - energy[s - 1];
+    if (sum > best.sum) best = { sum, at: s };
+  }
+  return { rate, channels: channels.map((ch) => ch.slice(best.at * rate, (best.at + seconds) * rate)) };
+}
+
+/** Runs a job for every item, a few at a time. */
+async function inTurns<T, R>(items: T[], job: (item: T, i: number) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  let next = 0;
+  const work = async () => {
+    for (let i = next++; i < items.length; i = next++) results[i] = await job(items[i], i);
+  };
+  await Promise.all(Array.from({ length: Math.min(3, items.length) }, work));
+  return results;
 }
 
 /** Drops silence from the last `seconds` of a recording. */

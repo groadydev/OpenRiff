@@ -5,10 +5,12 @@ import type { Region, Track } from '../model/types';
 import { activePanel, studio, useStudio } from '../studio';
 import { Fader, Field, IconButton, PanKnob, formatDb, readNumber } from './common';
 import { Icon } from './icons';
+import { AssistantPanel } from './Assistant';
 import { InputPanel } from './InputPanel';
 import { Keyboard } from './Keyboard';
 import { DrumMachine } from './DrumMachine';
 import { EffectsPanel } from './Effects';
+import { FinishPanel } from './Finish';
 import { InstrumentPicker } from './InstrumentPicker';
 import { MidiEditor } from './PianoRoll';
 import { RegionTools } from './RegionTools';
@@ -163,17 +165,19 @@ const SHORTCUTS: [string, string][] = [
   ['Alt drag', 'Ignore the grid'], ['Double-click', 'Add a region, delete a note'], ['↑ ↓ ← →', 'Move selected notes'], ['Shift click', 'Select several regions'],
 ];
 
+const SIDES = { assistant: 'AI assistant', finish: 'Mix and master', notes: 'Lyrics/Notes', shortcuts: 'Shortcuts' };
+
 export function SidePanel() {
   const side = useStudio((s) => s.side);
   const notes = useStudio((s) => s.project.notes ?? '');
   if (!side) return null;
   return (
-    <aside className="side" aria-label={side === 'notes' ? 'Lyrics and notes' : 'Shortcuts'}>
+    <aside className={`side ${side}`} aria-label={SIDES[side]}>
       <header>
-        <h2>{side === 'notes' ? 'Lyrics/Notes' : 'Shortcuts'}</h2>
+        <h2>{SIDES[side]}</h2>
         <IconButton icon="close" label="Close" onClick={() => studio.set({ side: null })} />
       </header>
-      {side === 'notes'
+      {side === 'assistant' ? <AssistantPanel /> : side === 'finish' ? <FinishPanel /> : side === 'notes'
         ? <textarea aria-label="Lyrics and notes" placeholder="Write lyrics, chords or ideas here. They're saved with the project." value={notes}
             onChange={(e) => studio.edit((p) => ({ ...p, notes: e.target.value }), 'notes')} />
         : <dl>
@@ -202,6 +206,10 @@ export function TabBar() {
           onClick={() => studio.set({ panel: shown === 'effects' ? null : 'effects' })}><Icon name="effects" />Effects</button>
       </div>
       <div className="pill">
+        <button type="button" aria-pressed={side === 'assistant'}
+          onClick={() => studio.set({ side: side === 'assistant' ? null : 'assistant' })}><Icon name="chat" />AI</button>
+        <button type="button" aria-pressed={side === 'finish'}
+          onClick={() => studio.set({ side: side === 'finish' ? null : 'finish' })}><Icon name="sparkle" />Mix and master</button>
         <button type="button" aria-pressed={side === 'notes'}
           onClick={() => studio.set({ side: side === 'notes' ? null : 'notes' })}><Icon name="note" />Lyrics/Notes</button>
         <button type="button" className="shortcuts-tab" aria-pressed={side === 'shortcuts'}

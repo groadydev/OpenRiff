@@ -1,6 +1,6 @@
 //! Effects that react to how loud the sound is.
 
-use super::blocks::{db, pole, Smooth};
+use super::blocks::{db, pole, Filter, Shape, Smooth};
 use super::{Effect, Params};
 
 const FLOOR: f32 = 1e-6;
@@ -114,5 +114,64 @@ impl Effect for Gate {
 
     fn reset(&mut self) {
         (self.level, self.gain, self.hold) = (0.0, 0.0, 0.0);
+    }
+}
+
+/// Settings: frequency (Hz), sensitivity (0 to 1), most it turns down (dB).
+pub struct DeEsser {
+    rate: f32,
+    /// Splits off the highs so that both parts add up again: low-pass twice, high-pass twice.
+    split: [Filter; 4],
+    /// How strong the highs must be next to the rest, as a share of the whole.
+    limit: f32,
+    range: f32,
+    fall: f32,
+    levels: [f32; 2],
+    attack: f32,
+    release: f32,
+    reduction: f32,
+}
+
+impl DeEsser {
+    pub fn new(rate: f32) -> Self {
+        DeEsser {
+            rate, split: [Filter::new(Shape::FLAT); 4], limit: 1.0, range: 0.0, fall: pole(0.01, rate), levels: [0.0; 2],
+            attack: pole(0.001, rate), release: pole(0.05, rate), reduction: 0.0,
+        }
+    }
+}
+
+impl Effect for DeEsser {
+    fn configure(&mut self, p: &Params) {
+        let (hz, q) = (p[0].clamp(2000.0, 12_000.0), std::f32::consts::FRAC_1_SQRT_2);
+        let (low, high) = (Shape::low_pass(hz, q, self.rate), Shape::high_pass(hz, q, self.rate));
+        self.split.iter_mut().zip([low, low, high, high]).for_each(|(f, s)| f.shape = s);
+        self.limit = db(-2.0 - 16.0 * p[1].clamp(0.0, 1.0));
+        self.range = p[2].clamp(0.0, 24.0);
+    }
+
+    fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
+        for (l, r) in l.iter_mut().zip(r) {
+            let [a, b, c, d] = &mut self.split;
+            let mut split = |ch: usize, x: f32| (b.run(ch, a.run(ch, x)), d.run(ch, c.run(ch, x)));
+            let ((ll, hl), (lr, hr)) = (split(0, *l), split(1, *r));
+            // Comparing the highs with the whole makes it work at any level.
+            for (level, now) in self.levels.iter_mut().zip([hl * hl + hr * hr, *l * *l + *r * *r]) {
+                *level += (now - *level) * self.fall;
+            }
+            let [high, all] = self.levels;
+            let over = 10.0 * (high.max(1e-12) / (all.max(1e-9) * self.limit * self.limit)).log10();
+            let wanted = over.clamp(0.0, self.range);
+            let speed = if wanted > self.reduction { self.attack } else { self.release };
+            self.reduction += (wanted - self.reduction) * speed;
+            let cut = db(-self.reduction);
+            *l = ll + hl * cut;
+            *r = lr + hr * cut;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.split.iter_mut().for_each(Filter::reset);
+        (self.levels, self.reduction) = ([0.0; 2], 0.0);
     }
 }

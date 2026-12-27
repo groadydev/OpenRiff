@@ -137,6 +137,12 @@ pub extern "C" fn or_output(h: &Host, channel: u32) -> *const f32 {
     if channel == 0 { h.left.as_ptr() } else { h.right.as_ptr() }
 }
 
+/// Frames the sound lags behind the position.
+#[no_mangle]
+pub extern "C" fn or_delay(h: &Host) -> usize {
+    h.engine.delay()
+}
+
 #[no_mangle]
 pub extern "C" fn or_position(h: &Host) -> f64 {
     h.engine.position_beats()

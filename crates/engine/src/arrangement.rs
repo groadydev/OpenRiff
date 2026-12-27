@@ -4,11 +4,11 @@
 //! TypeScript and needs no parser on the audio thread. The encoder is
 //! `apps/web/src/audio/encode.ts`; change both together and bump `VERSION`.
 
-use crate::effects::{self, Chain, Slot, MAX_PARAMS};
+use crate::effects::{self, master, Chain, Slot, MASTER, MAX_PARAMS};
 use crate::instruments::{self, Bank, Instrument, Pad, Patch, Zone, PADS};
 use std::sync::Arc;
 
-pub const VERSION: f64 = 4.0;
+pub const VERSION: f64 = 5.0;
 
 /// Decoded audio, one buffer per channel, at its own sample rate.
 pub struct Sample {
@@ -89,6 +89,8 @@ pub struct Arrangement {
     pub(crate) click_beats: f64,
     pub(crate) clicks_per_bar: u32,
     pub(crate) master_gain: f32,
+    /// Effects on the whole mix, before the master volume.
+    pub(crate) master: Chain,
     pub(crate) tracks: Vec<Track>,
 }
 
@@ -119,13 +121,21 @@ impl Arrangement {
             click_beats: 1.0,
             clicks_per_bar: 4,
             master_gain: 1.0,
+            master: Chain::default(),
             tracks: Vec::new(),
         }
     }
 
-    /// The effects in this arrangement, by track and effect id.
+    /// How many frames the finished mix lags behind the timeline.
+    pub fn delay(&self, sample_rate: f64) -> usize {
+        let on = self.master.slots.iter().any(|s| s.kind == MASTER && s.on);
+        if on { master::delay_frames(sample_rate as f32) } else { 0 }
+    }
+
+    /// The effects in this arrangement, by track and effect id. Track 0 is the whole mix.
     pub fn effect_ids(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
-        self.tracks.iter().flat_map(|t| t.state.chain.slots.iter().map(|s| (t.id, s.id)))
+        let tracks = self.tracks.iter().flat_map(|t| t.state.chain.slots.iter().map(|s| (t.id, s.id)));
+        tracks.chain(self.master.slots.iter().map(|s| (0, s.id)))
     }
 
     /// Builds an arrangement. Regions whose sample isn't loaded are skipped.
@@ -146,6 +156,7 @@ impl Arrangement {
         let click_beats = r.positive()?;
         let clicks_per_bar = r.positive()?.max(1.0) as u32;
         let master_gain = r.num()? as f32;
+        let master = read_chain(&mut r, sample_rate as f32, |effect| running(0, effect))?;
         let track_count = r.num()? as usize;
         let mut tracks = Vec::new();
         for _ in 0..track_count {
@@ -185,7 +196,7 @@ impl Arrangement {
             let state = TrackState { instrument, chain, gains: None, peak: 0.0 };
             tracks.push(Track { id, kind, gain, pan, audible, patch, regions, notes, state });
         }
-        Ok(Arrangement { frames_per_beat, click_beats, clicks_per_bar, master_gain, tracks })
+        Ok(Arrangement { frames_per_beat, click_beats, clicks_per_bar, master_gain, master, tracks })
     }
 }
 
@@ -204,7 +215,7 @@ fn read_chain(r: &mut Reader, rate: f32, running: impl Fn(u32) -> bool) -> Resul
             *p = r.num()? as f32;
         }
         let effect = if running(id) { None } else { effects::create(kind, &params, rate) };
-        chain.slots.push(Slot { id, on, params, effect, wet: if on { 1.0 } else { 0.0 } });
+        chain.slots.push(Slot { id, kind, on, params, effect, wet: if on { 1.0 } else { 0.0 } });
     }
     Ok(chain)
 }

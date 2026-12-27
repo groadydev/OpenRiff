@@ -12,6 +12,12 @@ interface Capture {
   inputDelay: number;
 }
 
+/** Tells iPhones what the sound is for. Otherwise the mute switch silences the song. */
+function soundType(type: 'playback' | 'play-and-record') {
+  const session = (navigator as { audioSession?: { type: string } }).audioSession;
+  if (session) session.type = type;
+}
+
 /** Runs the engine as WebAssembly in an AudioWorklet. */
 export class WebBackend implements AudioBackend {
   onStatus: ((s: Status) => void) | null = null;
@@ -39,6 +45,7 @@ export class WebBackend implements AudioBackend {
     if (!window.AudioWorkletNode) {
       throw new Error('This browser is missing audio features OpenRiff needs, or the page is not on https or localhost.');
     }
+    soundType('playback');
     const ctx = new AudioContext({ latencyHint: 'interactive' });
     const [response] = await Promise.all([fetch('./engine.wasm'), ctx.audioWorklet.addModule('./engine-worklet.js')]);
     if (!response.ok) throw new Error("Couldn't load the audio engine.");
@@ -119,6 +126,7 @@ export class WebBackend implements AudioBackend {
   }
 
   async openInput({ device, channel, keep }: InputOptions) {
+    soundType('play-and-record');
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         deviceId: device ? { exact: device } : undefined,
@@ -180,6 +188,7 @@ export class WebBackend implements AudioBackend {
     c.source.disconnect();
     c.monitor.disconnect();
     c.stream.getTracks().forEach((t) => t.stop());
+    soundType('playback');
     if (!c.chunks.length) return null;
 
     const count = Math.min(2, Math.max(...c.chunks.map((k) => k.length)));

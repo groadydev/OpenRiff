@@ -30,6 +30,9 @@ self.onmessage = async ({ data: job }: MessageEvent<RenderJob>) => {
   if (!wasm.or_arrangement_commit(host)) throw new Error('The engine rejected the project.');
   wasm.or_play(host, job.startBeat, 0);
 
+  // What the master holds back at the start belongs to no part of the song.
+  for (let left = wasm.or_delay(host); left > 0; left -= BLOCK) wasm.or_process(host, Math.min(BLOCK, left), 0);
+
   const channels = [new Float32Array(job.frames), new Float32Array(job.frames)];
   for (let done = 0; done < job.frames; done += BLOCK) {
     const n = Math.min(BLOCK, job.frames - done);

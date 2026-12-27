@@ -63,7 +63,7 @@ it('encodes the layout the engine reads', () => {
   const t = newTrack('midi', p);
   t.regions = [midiRegion([{ pitch: 60, start: 1, duration: 2, velocity: 0.5 }], 4, 'R', 8)];
   p.tracks = [{ ...t, instrument: newInstrument('classic') }];
-  const start = [4, 120, 0.5, 6, 1, 1, expect.any(Number), 1, 1, 0, 1];
+  const start = [5, 120, 0.5, 6, 1, 0, 1, expect.any(Number), 1, 1, 0, 1];
   const end = [0, 1, 8, 4, 0, 4, 0, 1, 60, 1, 2, 0.5];
   expect([...encodeProject(p)]).toEqual([...start, 0, 0, 0, 0, 0, 0, 0, ...end]);
   // Recorded instruments also carry which part of their file plays for which notes.

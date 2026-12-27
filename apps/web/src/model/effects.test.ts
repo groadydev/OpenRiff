@@ -25,7 +25,7 @@ it('sends effects to the engine in its order, in time with the song', () => {
   const t = newTrack('audio', p);
   t.effects = [newEffect('delay', { rhythm: 5, feedback: 0.5, tone: 1, pingPong: 1, mix: 0.2 }), { ...newEffect('gate'), type: 'future' as EffectType }];
   p.tracks = [t];
-  const effects = () => [...encodeProject(p)].slice(11);
+  const effects = () => [...encodeProject(p)].slice(12);
   expect(effects()).toEqual([1, expect.any(Number), 5, 1, 5, 0.5, 0.5, 1, 1, 0.2, 0]);
   t.effectsOff = true;
   expect(effects()[3]).toBe(0);

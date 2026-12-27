@@ -11,7 +11,7 @@ fn ramp(frames: usize, rate: f64) -> Arc<Sample> {
 
 /// 120 bpm in 4/4, so one beat is 24000 frames.
 fn song(tracks: &[Vec<f64>]) -> Vec<f64> {
-    let mut v = vec![VERSION, 120.0, 1.0, 4.0, 1.0, tracks.len() as f64];
+    let mut v = vec![VERSION, 120.0, 1.0, 4.0, 1.0, 0.0, tracks.len() as f64];
     v.extend(tracks.iter().flatten());
     v
 }
@@ -293,7 +293,7 @@ fn knobs_change_the_sound_and_notes_survive_edits() {
     let s = ramp(1, RATE);
     let base = song(&[play(11, [0.0, 8.0, 0.0, 8.0, 0.0], &[[60.0, 0.0, 8.0, 0.8]])]);
     let mut slow = base.clone();
-    slow[6 + 7] = 1.0; // attack
+    slow[7 + 7] = 1.0; // attack
     let quick = run(&base, &s, 0.0, 24000).0;
     assert!(peak(&run(&slow, &s, 0.0, 24000).0) < 0.6 * peak(&quick));
 
@@ -306,7 +306,7 @@ fn knobs_change_the_sound_and_notes_survive_edits() {
     e.process(&mut l[..2000], &mut r[..2000]);
     assert!(peak(&l[..2000]) > 0.05, "a knob must not cut the note");
     let mut other = base.clone();
-    other[6 + 5] = 1.0;
+    other[7 + 5] = 1.0;
     e.set_arrangement(decode(&other, &s));
     e.process(&mut l[..2000], &mut r[..2000]);
     assert_eq!(peak(&l[..2000]), 0.0, "a new instrument starts silent");
@@ -447,4 +447,41 @@ fn live_input_plays_through_the_chosen_track() {
     e.process_with_input(&mut l, &mut r, Some((&input, &input)));
     assert!((l[50] - 0.4).abs() < 1e-3);
     assert!(peak(&l[4800..4900]) > 0.3);
+}
+
+/// Puts a master on a song made by `song`.
+fn mastered(mut data: Vec<f64>, on: f64, params: [f64; 9]) -> Vec<f64> {
+    data[5] = 1.0;
+    data.splice(6..6, [3.0, 10.0, on, 9.0].into_iter().chain(params));
+    data
+}
+
+#[test]
+fn master_keeps_the_song_in_time() {
+    let s = Arc::new(Sample { rate: RATE, channels: vec![(0..48000).map(|i| if i == 0 { 0.5 } else { 0.0 }).collect()] });
+    let plain = song(&[audio(1.0, 0.0, 1.0, &[[0.0, 1.0, 0.1, 0.0, 0.1, 0.0, 1.0, 0.0, 0.0]])]);
+    let neutral = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let (l, _) = run(&mastered(plain.clone(), 1.0, neutral), &s, 0.0, 40000);
+    assert_eq!(l.len(), 40000);
+    let loudest = (0..l.len()).max_by(|a, b| l[*a].abs().total_cmp(&l[*b].abs())).unwrap();
+    assert!((23999..=24001).contains(&loudest), "{loudest}");
+    // Switched off, it changes nothing.
+    assert_eq!(run(&mastered(plain.clone(), 0.0, neutral), &s, 0.0, 40000), run(&plain, &s, 0.0, 40000));
+}
+
+#[test]
+fn clicks_wait_for_the_master() {
+    let neutral = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let first = |data: &[f64]| {
+        let mut e = Engine::new(RATE);
+        e.set_arrangement(decode(data, &ramp(10, RATE)));
+        e.set_metronome(true);
+        e.play(0.0, 0.0);
+        let (mut l, mut r) = (vec![0.0; 30000], vec![0.0; 30000]);
+        e.process(&mut l, &mut r);
+        [0, 20000].map(|from| from + l[from..].iter().position(|v| *v != 0.0).unwrap())
+    };
+    let empty = song(&[]);
+    let [a, b] = first(&empty);
+    assert_eq!(first(&mastered(empty, 1.0, neutral)), [a + 240, b + 240]);
 }
