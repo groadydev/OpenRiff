@@ -6,7 +6,7 @@ const MODERN = ['2026-07-28'];
 const EARLIER = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const VERSION = 'io.modelcontextprotocol/protocolVersion';
 
-const server = { name: 'openriff', title: 'OpenRiff', version: '0.2.0' };
+const server = { name: 'openriff', title: 'OpenRiff', version: '0.3.0' };
 // Actions whose result the user can't undo, or that reach outside the song.
 const LASTING = new Set(['delete_preset', 'download', 'projects']);
 

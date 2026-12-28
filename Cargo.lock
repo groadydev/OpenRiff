@@ -2822,7 +2822,7 @@ dependencies = [
 
 [[package]]
 name = "openriff-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "cpal",
@@ -2850,11 +2850,11 @@ dependencies = [
 
 [[package]]
 name = "openriff-engine"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "openriff-engine-wasm"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "openriff-engine",
 ]
