@@ -107,40 +107,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: android, path: out, if-no-files-found: error }
 
-  ios:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with: { node-version: 24, cache: npm }
-      - run: rustup update stable && rustup target add wasm32-unknown-unknown aarch64-apple-ios aarch64-apple-ios-sim
-      - run: npm ci
-      # The Xcode project isn't kept in the repository, since Tauri can write it from scratch.
-      - run: npx tauri ios init --ci --skip-targets-install
-      - run: npx tauri icon apps/desktop/icons/icon.png --ios-color '#000000'
-      # Not signed: AltStore, SideStore and similar sign it with your own Apple account.
-      - run: scripts/explain.sh npm run ios:build
-      - name: Collect
-        run: |
-          mkdir out
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          find apps/desktop/gen/apple/build -name '*.ipa' | tee /dev/stderr | head -1 | xargs -I{} cp {} "out/OpenRiff_${version}_ios.ipa"
-          # AltStore refuses an app that says it's another version than the release.
-          unzip -p out/*.ipa 'Payload/*.app/Info.plist' > "$RUNNER_TEMP/Info.plist"
-          test "$(plutil -extract CFBundleShortVersionString raw "$RUNNER_TEMP/Info.plist")" = "$version"
-          node scripts/pages.mjs out
-          ls -la out
-      - uses: actions/upload-artifact@v7
-        with: { name: ios, path: out, if-no-files-found: error }
-      - name: Try it on a simulated iPhone
-        run: scripts/explain.sh scripts/try-ios.sh
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with: { name: ios-screenshots, path: ios-screenshots }
-
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, desktop, android, ios]
+    needs: [test, desktop, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -151,19 +120,16 @@ jobs:
       - run: npm ci
       - uses: actions/download-artifact@v8
         with: { path: files, merge-multiple: true }
-      - name: Sign the phone downloads
+      - name: Sign the Android app
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
         run: |
-          for file in files/*.apk files/*_pages.tar.gz; do
-            npx tauri signer sign --app-version "${GITHUB_REF_NAME#v}" "$file" > /dev/null
-          done
+          npx tauri signer sign --app-version "${GITHUB_REF_NAME#v}" files/*.apk > /dev/null
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          rm -f files/*.png
           # Spaces in names don't survive the upload.
           for file in files/*\ *; do [ -e "$file" ] && mv "$file" "${file// /.}"; done
           node scripts/release.mjs files

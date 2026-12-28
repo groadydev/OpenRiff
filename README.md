@@ -1,6 +1,6 @@
 # OpenRiff
 
-A free, open-source music studio for Windows, macOS, Linux, Android, iPhone and the browser. If you know BandLab, you'll know your way around.
+A free, open-source music studio for Windows, macOS, Linux, Android and the browser. If you know BandLab, you'll know your way around.
 
 ## What works today
 
@@ -38,13 +38,8 @@ Every version is on the [releases page](https://github.com/groadydev/OpenRiff/re
 | macOS 11 or newer | `.dmg` | Apple hasn't checked the app, so the first time you have to allow it under **System Settings → Privacy & Security**. |
 | Linux | `.AppImage` or `.deb` | |
 | Android 8 or newer | `_android.apk` | Your phone asks you to allow installing apps from your browser. |
-| iPhone and iPad, iOS 16.4 or newer | `_ios.ipa` | Apple doesn't let you open this file directly. Install it with [AltStore](https://altstore.io) or [SideStore](https://sidestore.io), which sign it with your own Apple account. |
 
-For AltStore and SideStore, you can add this source instead of downloading the file:
-
-```
-https://github.com/groadydev/OpenRiff/releases/latest/download/altstore.json
-```
+The iPhone app is on hold. Version 0.2.0 was the last one with it.
 
 ### Updates
 
@@ -52,7 +47,6 @@ OpenRiff looks for a new version when it opens, and once a day after that. It as
 
 - **Windows, macOS and Linux** download and install the new version. On Linux, this works with both files.
 - **Android** downloads it, then Android asks whether to install it.
-- **iPhones** don't let an app replace itself. OpenRiff downloads its new interface and audio engine instead, which is nearly all of the app. Now and then a version needs a new app too, and then **Get it** takes you to the download.
 
 Your song is saved first, and updates that aren't signed with OpenRiff's own key are refused.
 
@@ -71,7 +65,6 @@ npm test               # all tests
 npm run build          # browser version, into apps/web/dist
 npm run desktop:build  # an installer for your system, into target/release/bundle
 npm run android:build  # Android app
-npm run ios:build      # iPhone app, on a Mac, after `npx tauri ios init`
 ```
 
 The phone apps need [Tauri's requirements for phones](https://tauri.app/start/prerequisites/#configure-for-mobile-targets), including Android NDK 27. An Android app you build yourself gets a test signature, so it can't update one from the releases page.
@@ -103,7 +96,7 @@ The AI you choose gets your messages and the song's tracks, notes, settings and 
 | `apps/web` | The interface (React), project model and files. Used by both versions. |
 | `apps/web/src/ai` | The AI assistant. `actions.ts` has everything an AI can do, for both the sidebar and MCP. |
 | `apps/desktop` | The apps (Tauri). On computers they run the engine natively on your sound card. On phones the interface runs it, as in the browser. |
-| `apps/desktop/src/update.rs` | Updating. `pages.rs` next to it does the iPhone part. |
+| `apps/desktop/src/update.rs` | Updating. `pages.rs` next to it is for the iPhone app, which is on hold. |
 | `tools/sounds` | Makes the instruments in `apps/web/public/sounds` from the original recordings. You only need it to change them. |
 
 They all run the same engine and interface. `apps/web/src/audio/backend.ts` is the line between them: `web.ts` and `native.ts` are its two implementations.
@@ -115,8 +108,6 @@ GitHub builds every system on each push to `main` (see `.github/workflows/build.
 1. Change `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, write what's new in `CHANGELOG.md`, and push. OpenRiff shows that text with the update.
 2. Push a tag with the same version, for example `git tag v0.2.0` and `git push origin v0.2.0`.
 3. GitHub makes a draft release with everything signed. Check it and publish it. From then on, OpenRiff offers it to everyone.
-
-If the interface needs something new from the Rust side, raise `SHELL` in `apps/desktop/src/pages.rs` too. That keeps older iPhone apps from getting pages they can't run.
 
 Releases are signed with keys that only the project's owner has. They go in the repository's settings under **Secrets and variables → Actions**:
 

@@ -4,6 +4,7 @@
 
 - Drop audio, MIDI or video files on the row below your tracks, or click it to choose them. A line shows where they'll land
 - Add the sound of a video to a song
+- The iPhone app is on hold, so there's no new version of it for now
 
 ## 0.2.0
 
