@@ -949,12 +949,21 @@ class Studio {
     return id;
   }
 
-  /** Adds audio and MIDI files, on `trackId` if it fits and on new tracks otherwise. */
+  /** Adds audio, MIDI, and the sound of videos, on `trackId` if it fits and on new tracks otherwise. */
   async importFiles(files: File[], trackId?: string, beat = this.snapped(this.beat())) {
     const projectFile = files.find((f) => /\.openriff$/i.test(f.name));
     if (projectFile) {
       await this.openFile(projectFile);
       return;
+    }
+    if (!files.length || !this.backend) return;
+    if (this.state.recording) {
+      this.toast('Stop recording before you add files.');
+      return;
+    }
+    if (this.state.home) {
+      await this.newProject();
+      beat = 0;
     }
     await this.job(files.length > 1 ? `Importing ${files.length} files` : `Importing ${files[0]?.name}`, async () => {
       const failed: string[] = [];
@@ -981,7 +990,7 @@ class Studio {
           failed.push(file.name);
         }
       }
-      if (failed.length) throw new Error(`Couldn't read ${failed.join(', ')}. Try WAV, MP3, OGG, FLAC, M4A or MIDI.`);
+      if (failed.length) throw new Error(`Couldn't read ${failed.join(', ')}. Try WAV, MP3, OGG, FLAC, M4A, MP4 or MIDI.`);
     });
   }
 

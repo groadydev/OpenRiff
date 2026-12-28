@@ -65,6 +65,9 @@ export function Menu({ label, icon, children, text, className = '' }: {
   );
 }
 
+/** Whether something being dragged is files, and not text or a link. */
+export const hasFiles = (e: { dataTransfer: DataTransfer | null }) => !!e.dataTransfer?.types.includes('Files');
+
 /** A text or number box that applies on Enter or when you leave it. */
 export function Field({ value, onCommit, label, className, width, numeric }: {
   value: string; label: string; className?: string; width?: string; numeric?: boolean;

@@ -1,5 +1,5 @@
 import { isPhone } from '../audio/backend';
-import { studio } from '../studio';
+import { studio, useStudio } from '../studio';
 import { Icon } from './icons';
 
 const KINDS = [
@@ -20,6 +20,17 @@ export function NewTrackList({ onDone }: { onDone?: () => void }) {
   ));
 }
 
+/** The row below the tracks, where files can be dropped or chosen. */
+export function DropRow({ on }: { on: boolean }) {
+  const recording = useStudio((s) => !!s.recording);
+  return (
+    <button type="button" className={`drop-row ${on ? 'on' : ''}`} disabled={recording} onClick={pickFiles}>
+      <Icon name="addSong" />
+      <span>{isPhone || matchMedia('(hover: none)').matches ? 'Add an audio, MIDI or video file' : 'Drop an audio, MIDI or video file, or click to choose one'}</span>
+    </button>
+  );
+}
+
 /** Shown while a project is empty. */
 export function Welcome() {
   return (
@@ -27,18 +38,17 @@ export function Welcome() {
       <div>
         <h1>New Track</h1>
         <NewTrackList />
-        <button type="button" className="button" onClick={pickFiles}><Icon name="import" />Import Audio/MIDI</button>
-        {!isPhone && <p>You can also drop files anywhere here.</p>}
       </div>
     </div>
   );
 }
 
+/** Lets the user choose files, and puts them at the playhead. */
 export function pickFiles() {
   const input = document.createElement('input');
   input.type = 'file';
   input.multiple = true;
-  input.accept = 'audio/*,.wav,.mp3,.ogg,.flac,.m4a,.aac,.opus,.mid,.midi,.openriff';
+  input.accept = 'audio/*,video/*,.wav,.mp3,.ogg,.flac,.m4a,.aac,.opus,.mp4,.mov,.webm,.mid,.midi,.openriff';
   input.onchange = () => input.files?.length && void studio.importFiles([...input.files]);
   input.click();
 }

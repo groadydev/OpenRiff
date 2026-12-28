@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isDrums } from '../model/instruments';
-import { NewTrackList, Welcome } from './NewTrack';
+import { DropRow, NewTrackList, pickFiles, Welcome } from './NewTrack';
 import { barBeats, projectEnd } from '../model/project';
 import { studio, useStudio } from '../studio';
-import { IconButton, Menu, useFrame } from './common';
+import { hasFiles, IconButton, Menu, useFrame } from './common';
+import { Icon } from './icons';
 import { RegionView } from './RegionView';
 import { TrackHeader } from './TrackHeader';
 
@@ -35,7 +36,8 @@ export function Arrange() {
   const scroller = useRef<HTMLDivElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ left: 0, width: 1200 });
-  const [dropping, setDropping] = useState(false);
+  /** Where dragged files would land. Without a track they get new ones. */
+  const [landing, setLanding] = useState<{ beat: number; track?: string } | null>(null);
 
   const allThin = project.tracks.length > 0 && project.tracks.every((t) => collapsed.has(t.id));
   const bar = barBeats(project);
@@ -110,13 +112,29 @@ export function Arrange() {
     addEventListener('pointerup', up);
   };
 
-  const drop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setDropping(false);
-    const files = [...e.dataTransfer.files];
-    if (!files.length) return;
+  const landingAt = (e: React.DragEvent) => {
     const lane = (e.target as Element).closest<HTMLElement>('[data-track]');
-    void studio.importFiles(files, lane ? project.tracks[+lane.dataset.track!]?.id : undefined, studio.snapped(beatAt(e.clientX)));
+    const track = lane ? project.tracks[+lane.dataset.track!] : undefined;
+    // MIDI always gets tracks of its own. What the files are is known while they're dragged, but not their names.
+    const midi = [...e.dataTransfer.items].every((i) => /midi?$/.test(i.type));
+    return { beat: studio.snapped(beatAt(e.clientX)), track: track?.kind === 'audio' && !midi ? track.id : undefined };
+  };
+
+  const dragOver = (e: React.DragEvent) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = recording ? 'none' : 'copy';
+    if (recording) return;
+    const next = landingAt(e);
+    setLanding((old) => (old?.beat === next.beat && old.track === next.track ? old : next));
+  };
+
+  const drop = (e: React.DragEvent) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    setLanding(null);
+    const { beat, track } = landingAt(e);
+    void studio.importFiles([...e.dataTransfer.files], track, beat);
   };
 
   const beatPx = (pxPerBeat * 4) / project.beatUnit;
@@ -131,15 +149,21 @@ export function Arrange() {
 
   return (
     <div className="arrange-wrap">
-    <div className={`arrange ${dropping ? 'dropping' : ''}`} ref={scroller}
-      onDragOver={(e) => { e.preventDefault(); setDropping(true); }}
-      onDragLeave={(e) => e.currentTarget.contains(e.relatedTarget as Node) || setDropping(false)}
+    <div className="arrange" ref={scroller}
+      onDragOver={dragOver}
+      onDragLeave={(e) => e.currentTarget.contains(e.relatedTarget as Node) || setLanding(null)}
       onDrop={drop}>
       <div className="arrange-content">
         <div className="ruler-row">
           <div className="corner">
             <Menu icon="plus" label="Add a track" text="Add Track" className="new-track">
-              {(close) => <><strong>New Track</strong><NewTrackList onDone={close} /></>}
+              {(close) => <>
+                <strong>New Track</strong><NewTrackList onDone={close} />
+                <button type="button" className="track-choice" disabled={!!recording} onClick={() => { close(); pickFiles(); }}>
+                  <i><Icon name="import" /></i>
+                  <span><b>Import</b><small>Add an audio, MIDI or video file</small></span>
+                </button>
+              </>}
             </Menu>
             <IconButton icon="collapse" label={allThin ? 'Expand all tracks' : 'Collapse all tracks'} on={allThin}
               disabled={!project.tracks.length}
@@ -151,7 +175,7 @@ export function Arrange() {
           const thin = collapsed.has(t.id);
           const height = thin ? LANE.thin : LANE.open;
           return (
-          <div key={t.id} className={`lane-row ${t.id === trackId ? 'selected' : ''}`} data-track={i}
+          <div key={t.id} className={`lane-row ${t.id === trackId ? 'selected' : ''} ${landing?.track === t.id ? 'landing' : ''}`} data-track={i}
             style={{ height, '--track': t.color } as React.CSSProperties}>
             <TrackHeader track={t} index={i} thin={thin} />
             <div className="lane" style={grid} onPointerDown={(e) => {
@@ -173,6 +197,8 @@ export function Arrange() {
           </div>
           );
         })}
+        {ready && <DropRow on={!!landing && !landing.track} />}
+        {landing && <div className="landing-line" style={{ transform: `translateX(${landing.beat * pxPerBeat}px)` }} />}
         <div className="playhead" ref={playhead} />
       </div>
       {ready && !project.tracks.length && <Welcome />}

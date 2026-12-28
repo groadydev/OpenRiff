@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { assistant } from '../ai/assistant';
 import { activePanel, studio, useStudio } from '../studio';
 import { Arrange, zoomBy } from './Arrange';
-import { Field, IconButton, Menu } from './common';
+import { Field, hasFiles, IconButton, Menu } from './common';
 import { UpdateNotice } from './Update';
 import { DownloadDialog, SettingsDialog, type DialogName } from './dialogs';
 import { Home } from './Home';
@@ -82,10 +82,21 @@ export function App() {
     const releaseSpace = (e: KeyboardEvent) => {
       if (e.code === 'Space' && !studio.state.home && !isTyping(e) && !document.querySelector('dialog[open]')) e.preventDefault();
     };
+    // Files dropped beside the timeline go to the playhead. The browser would otherwise leave the page to open them.
+    const over = (e: DragEvent) => { if (hasFiles(e)) e.preventDefault(); };
+    const drop = (e: DragEvent) => {
+      if (e.defaultPrevented || !hasFiles(e)) return;
+      e.preventDefault();
+      if (!document.querySelector('dialog[open]')) void studio.importFiles([...e.dataTransfer!.files]);
+    };
+    addEventListener('dragover', over);
+    addEventListener('drop', drop);
     addEventListener('keydown', shortcuts);
     addEventListener('keyup', releaseSpace);
     addEventListener('beforeunload', leaving);
     return () => {
+      removeEventListener('dragover', over);
+      removeEventListener('drop', drop);
       removeEventListener('keydown', shortcuts);
       removeEventListener('keyup', releaseSpace);
       removeEventListener('beforeunload', leaving);
@@ -116,7 +127,7 @@ export function App() {
                 return <>
                   <button disabled={recording} onClick={act(() => void studio.goHome())}>All songs</button>
                   <button disabled={recording} onClick={act(() => { assistant.stop(); void studio.newProject(); })}>New project</button>
-                  <button disabled={recording} onClick={act(pickFiles)}>Import audio or MIDI</button>
+                  <button disabled={recording} onClick={act(pickFiles)}>Import audio, MIDI or video</button>
                   <button disabled={recording} onClick={act(() => setDialog('download'))}>Download</button>
                   <button onClick={act(() => setDialog('settings'))}>Settings</button>
                 </>;

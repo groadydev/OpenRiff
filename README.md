@@ -17,7 +17,7 @@ A free, open-source music studio for Windows, macOS, Linux, Android, iPhone and 
 - Nine effects for any track: EQ, compressor, noise gate, de-esser, reverb, delay, chorus, distortion, and a guitar and bass amp
 - 24 effect presets, plus your own
 - Guitar and bass tracks that start with an amp, and monitoring that plays you live through the track's effects
-- Importing audio (WAV, MP3, OGG, FLAC, M4A) and MIDI files, also by drag and drop
+- Importing audio (WAV, MP3, OGG, FLAC, M4A), MIDI files and the sound of videos (MP4), also by drag and drop
 - Moving, trimming, slicing, repeating, merging, duplicating and fading regions
 - Lyrics and notes, saved with the project
 - Undo and redo, automatic saving, and project files you can share

@@ -1,5 +1,10 @@
 # What's new
 
+## 0.3.0
+
+- Drop audio, MIDI or video files on the row below your tracks, or click it to choose them. A line shows where they'll land
+- Add the sound of a video to a song
+
 ## 0.2.0
 
 - A home screen with all your songs. Search them, sort them, rename them, copy them, and get deleted ones back for 30 days
