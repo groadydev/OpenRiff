@@ -107,7 +107,7 @@ GitHub builds every system on each push to `main` (see `.github/workflows/build.
 
 1. Change `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, write what's new in `CHANGELOG.md`, and push. OpenRiff shows that text with the update.
 2. Push a tag with the same version, for example `git tag v0.2.0` and `git push origin v0.2.0`.
-3. GitHub makes a draft release with everything signed. Check it and publish it. From then on, OpenRiff offers it to everyone.
+3. GitHub makes a draft release with everything signed. Check it, then publish it on GitHub or by pushing a tag such as `publish-v0.2.0`. From then on, OpenRiff offers it to everyone.
 
 Releases are signed with keys that only the project's owner has. They go in the repository's settings under **Secrets and variables → Actions**:
 

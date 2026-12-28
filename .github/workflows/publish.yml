@@ -1,0 +1,19 @@
+# Publishes a draft release that build.yml made, which offers it to everyone.
+# Pushing the tag publish-v0.3.0 publishes the draft of v0.3.0.
+name: Publish
+
+on:
+  push:
+    tags: ['publish-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "${GITHUB_REF_NAME#publish-}" --draft=false --latest
