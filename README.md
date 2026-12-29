@@ -7,13 +7,14 @@ A free, open-source music studio for Windows, macOS, Linux, Android and the brow
 - Audio and MIDI tracks with volume, pan, mute and solo
 - Recording from a microphone or instrument, with count-in and metronome
 - Choosing the input and channel, testing its level, setting its volume, and hearing yourself live while you record
-- 18 instruments, played from your computer keyboard or a MIDI keyboard: 11 recorded from real ones (grand piano, guitar, bass, harp, strings, brass, organ, mallets and more) and 7 synthesizers
-- A drum machine with four sampled kits, 16 sounds, patterns up to four bars, and level, tuning and length for each drum
+- 113 instruments, played from your computer keyboard or a MIDI keyboard: 79 recorded (pianos, guitars, basses, a whole orchestra, saxophones, voices, instruments from around the world and more) and 34 synthesizers, from 808s to supersaws
+- A drum machine with 17 sampled kits, 16 sounds, patterns up to four bars, and level, tuning and length for each drum
 - A piano roll for drawing, moving, resizing and quantizing notes, with velocity and in-key shading
 - One button that mixes your tracks and masters the song, in five styles, with a before and after switch and dials for the details
 - A home screen with all your songs, where deleted ones can be put back for 30 days
 - Quickstart: describe how a song should sound, and an AI makes it
 - An AI assistant that can do what you can: write beats, melodies and whole songs, shape sounds, mix and master. Use nearly any AI (see below)
+- A guide to over 670 genres and subgenres that the AI reads before it writes: tempo, drum pattern, harmony, instruments, form and mix
 - Nine effects for any track: EQ, compressor, noise gate, de-esser, reverb, delay, chorus, distortion, and a guitar and bass amp
 - 24 effect presets, plus your own
 - Guitar and bass tracks that start with an amp, and monitoring that plays you live through the track's effects
@@ -24,7 +25,7 @@ A free, open-source music studio for Windows, macOS, Linux, Android and the brow
 - Downloading a mixdown, every track, or a single track as WAV
 - Updating from inside the app
 
-The recordings are part of the app, about 19 MB in total. The browser version loads each instrument's the first time you use it.
+The recordings are part of the app, about 65 MB in total. The browser version loads each instrument's the first time you use it.
 
 Next up: automation, AutoPitch, and collaboration.
 
@@ -94,7 +95,7 @@ The AI you choose gets your messages and the song's tracks, notes, settings and 
 | `crates/engine` | The audio engine: plays, mixes and renders. Plain Rust with no dependencies. |
 | `crates/engine-wasm` | Wraps the engine for the browser's audio thread. |
 | `apps/web` | The interface (React), project model and files. Used by both versions. |
-| `apps/web/src/ai` | The AI assistant. `actions.ts` has everything an AI can do, for both the sidebar and MCP. |
+| `apps/web/src/ai` | The AI assistant. `actions.ts` has everything an AI can do, for both the sidebar and MCP. `genres` has the genre guide, with a line for each genre. |
 | `apps/desktop` | The apps (Tauri). On computers they run the engine natively on your sound card. On phones the interface runs it, as in the browser. |
 | `apps/desktop/src/update.rs` | Updating. `pages.rs` next to it is for the iPhone app, which is on hold. |
 | `tools/sounds` | Makes the instruments in `apps/web/public/sounds` from the original recordings. You only need it to change them. |
@@ -145,11 +146,18 @@ The instruments are edited versions of recordings that others have generously sh
 
 | Instruments | Recordings | License |
 | --- | --- | --- |
-| Grand piano, organ, harp, glockenspiel, vibraphone, marimba | [Versilian Community Sample Library](https://github.com/sgossner/VCSL) | CC0 |
-| Strings, brass | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) | CC0 |
-| Electric piano | [Wurlitzer EP200 by Greg Sullivan](https://github.com/sfzinstruments/GregSullivan.E-Pianos), mapped by kinwie. Trimmed, tuned, leveled and compressed. | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
-| Classical guitar, bass guitar, analog drums | FreePats: [guitar](https://github.com/freepats/spanish-classical-guitar), [bass](https://github.com/freepats/electric-bass-YR), [drums](https://github.com/freepats/synthesizer-percussion) | CC0 |
-| Drums and percussion | [Big Rusty Drums](https://github.com/sfzinstruments/karoryfer.big-rusty-drums) by Karoryfer Samples, [Virtuosity Drums](https://github.com/sfzinstruments/virtuosity_drums) by Versilian Studios and Karoryfer Samples, [Body Percussion](https://github.com/sfzinstruments/body_percussion) | CC0 |
+| Grand piano, pipe and chamber organ, harpsichord, clavinet, harp, mallets and bells, tenor sax, recorder, harmonica, zither, dulcimer, psaltery, kalimba, balafon, timpani, and most Latin, world and orchestral percussion | [Versilian Community Sample Library](https://github.com/sgossner/VCSL) | CC0 |
+| Strings, solo violin and double bass, brass, flute, piccolo, oboe, clarinet, bassoon | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) | CC0 |
+| Wurlitzer, Pianet, electric grand | [E-Pianos by Greg Sullivan](https://github.com/sfzinstruments/GregSullivan.E-Pianos), mapped by kinwie. Trimmed, tuned, leveled and compressed. | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| Rhodes | Based on [jRhodes3d](https://github.com/sfzinstruments/jlearman.jRhodes3d) by Jeffrey Learman. Trimmed, tuned, leveled and compressed. | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Soprano, alto and baritone sax | [MTG Solo Saxophones](https://github.com/sfzinstruments/MTG.SoloSax) by the Music Technology Group, mapped by kinwie. Trimmed, looped, tuned, leveled and compressed. | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Classical, clean, muted, jazz and distorted guitars, ukulele, fingered, picked and 80s bass, upright and digital piano, accordion, bagpipes, handpan, ocarina, synth strings, brass and choir, analog drums | [FreePats](https://github.com/freepats): `spanish-classical-guitar`, `electric-guitar-FSBS`, `ukulele1`, `electric-bass-YR`, `lately-bass`, `upright-piano-KW`, `fm-piano1`, `button-accordion-HN`, `bagpipe`, `hang-D-minor`, `ocarina1`, `synth-strings-1`, `synth-brass-1`, `synth-pad-choir`, `synthesizer-percussion` | CC0 |
+| Acoustic and twang guitar, bright and vintage bass, cello | [Karoryfer Samples](https://github.com/sfzinstruments): `shinyguitar`, `black-and-green-guitars`, `growlybass`, `black-and-blue-basses`, `cello` (with bigcat) | CC0 |
+| Upright bass, banjo, erhu, voice and choir | [`dsmolken.double-bass`](https://github.com/sfzinstruments/dsmolken.double-bass), [`ganjo`](https://github.com/sfzinstruments/ganjo), [`aliexpress-erhu`](https://github.com/sfzinstruments/aliexpress-erhu), [`legato_vocal_tutorial`](https://github.com/sfzinstruments/legato_vocal_tutorial) | CC0 |
+| Steel drums | [`jlearman.SteelDrum`](https://github.com/sfzinstruments/jlearman.SteelDrum) | Public domain |
+| Recorded drum kits and percussion | [Big Rusty Drums](https://github.com/sfzinstruments/karoryfer.big-rusty-drums) by Karoryfer Samples, [Virtuosity Drums](https://github.com/sfzinstruments/virtuosity_drums) by Versilian Studios and Karoryfer Samples, [Body Percussion](https://github.com/sfzinstruments/body_percussion) | CC0 |
+
+The 808, 909, hard dance and chip kits are made from scratch by `tools/sounds/build.py`. The synthesizers are part of the engine.
 
 ## License
 

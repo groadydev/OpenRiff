@@ -257,7 +257,18 @@ input[type='range']::-moz-range-thumb { width: 9px; height: 9px; border: 0; bord
 .picker-card { display: flex; align-items: center; justify-content: space-between; }
 .picker-art { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 10px; background: color-mix(in srgb, var(--track) 22%, #0c0f11); }
 .picker-art svg { width: 28px; height: 28px; }
-.picker select { width: 100%; }
+.picker-name { display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0 6px 0 10px; border: 0; border-radius: 8px; background: var(--raised); text-align: left; }
+.picker-name:hover { background: #30363c; }
+.picker-name span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-name svg { flex: none; width: 16px; height: 16px; rotate: 90deg; }
+.browser { height: min(520px, calc(100dvh - 190px)); margin: 0 -8px; overflow: auto; }
+.browser h3 { position: sticky; top: 0; padding: 8px 8px 6px; background: var(--menu); color: var(--dim); font-size: 12px; font-weight: 550; }
+.browser button { display: grid; gap: 2px; width: 100%; padding: 7px 8px; border: 0; border-radius: 8px; background: none; text-align: left; line-height: 1.35; }
+.browser button:hover { background: var(--raised); }
+.browser button[aria-pressed='true'] { background: color-mix(in srgb, var(--blue) 24%, transparent); }
+.browser strong { font-weight: 550; }
+.browser .hint { font-size: 12px; }
+.browser .credits { padding: 14px 8px 4px; user-select: text; }
 .knobs { display: flex; justify-content: space-between; }
 .knob.captioned { display: grid; grid-template-columns: 1fr; justify-items: center; gap: 4px; }
 .knob.captioned i { width: 28px; height: 28px; background: #fff; }
@@ -590,7 +601,7 @@ dialog .assistant-setup { max-height: min(620px, calc(100dvh - 130px)); overflow
   .panel-resize { display: none; }
   .picker { flex-direction: row; flex-wrap: wrap; align-items: center; width: 100%; }
   .picker-card { display: none; }
-  .picker select, .knobs { flex: 1; min-width: 140px; }
+  .picker-name, .knobs { flex: 1; min-width: 140px; }
   .knobs { gap: 6px; }
   .pad-title { width: 70px; }
   .drums { flex: none; }

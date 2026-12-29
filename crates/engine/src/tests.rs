@@ -148,7 +148,11 @@ fn block_size_does_not_change_the_result() {
     assert!(worst < 1e-4, "{worst}");
 }
 
-const SYNTHS: [u32; 7] = [0, 7, 8, 9, 10, 11, 12];
+/// The synthesizers that play notes, and then those that only make noise.
+const SYNTHS: [u32; 30] = [
+    0, 7, 8, 9, 10, 11, 12, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82,
+];
+const NOISES: [u32; 4] = [83, 84, 85, 86];
 
 /// Turns a track from `play` into one that plays recordings.
 fn sampled(mut track: Vec<f64>, release: f64, zones: &[[f64; 9]]) -> Vec<f64> {
@@ -189,8 +193,22 @@ fn every_instrument_is_in_tune_and_ends() {
             assert!(peak(&l[48000 * 12..]) < 2e-3, "instrument {id} never ends");
             // Plucks and marimba are short, so measure early.
             let off = cents_off(&l[2000..26000], hz);
-            assert!(off.abs() <= 12.0, "instrument {id} at {hz} Hz is {off} cents off");
+            // Stacks of detuned oscillators drift around the note, which is what makes them wide.
+            assert!(off.abs() <= if id >= 60 { 20.0 } else { 12.0 }, "instrument {id} at {hz} Hz is {off} cents off");
         }
+    }
+}
+
+#[test]
+fn noises_are_heard_and_end() {
+    let s = ramp(1, RATE);
+    for id in NOISES {
+        let data = song(&[play(id, [0.0, 12.0, 0.0, 12.0, 0.0], &[[60.0, 0.0, 8.0, 0.9]])]);
+        let (l, r) = run(&data, &s, 0.0, 48000 * 13);
+        let p = peak(&l).max(peak(&r));
+        assert!(p > 0.02 && p < 0.8, "instrument {id} peaks at {p}");
+        assert!(l.iter().all(|x| x.is_finite()));
+        assert!(peak(&l[48000 * 12..]) < 2e-3, "instrument {id} never ends");
     }
 }
 
@@ -331,7 +349,7 @@ fn heavy_chords_stay_bounded_and_fast() {
 fn levels() {
     let s = ramp(1, RATE);
     let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
-    for id in SYNTHS {
+    for id in SYNTHS.into_iter().chain(NOISES) {
         let row: Vec<_> = [36.0, 48.0, 60.0, 72.0, 84.0].iter().map(|&p| {
             let (l, _) = run(&song(&[play(id, [0.0, 4.0, 0.0, 4.0, 0.0], &[[p, 0.0, 2.0, 0.8]])]), &s, 0.0, 48000);
             format!("{:.2}/{:.3}", peak(&l), rms(&l[..24000]))

@@ -31,3 +31,10 @@ export function fromClick({ rate, channels }: SampleData): SampleData {
   search.forEach((v, i) => { if (Math.abs(v) > Math.abs(search[click])) click = i; });
   return { rate, channels: channels.map((ch) => ch.slice(click)) };
 }
+
+/** Where a recorded instrument sounds natural: up to four semitones beyond its recordings. */
+export function naturalRange(instrument: string): [number, number] | undefined {
+  const roots = SOUNDS[instrument]?.zones.map((z) => z[2]);
+  if (!roots || roots.some((r) => r < 16)) return undefined;
+  return [Math.max(21, Math.round(Math.min(...roots)) - 4), Math.min(108, Math.round(Math.max(...roots)) + 4)];
+}

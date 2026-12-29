@@ -115,7 +115,7 @@ describe('actions', () => {
   });
 
   it('edits regions and notes', async () => {
-    await did('add_track', { type: 'instrument', name: 'Lead' });
+    await did('add_track', { type: 'instrument', name: 'Lead', instrument: 'saw-lead' });
     await did('write_notes', { track: 'Lead', start_bar: 1, bars: 1, notes: [{ start: 0.1, length: 1, pitches: ['C4'] }, { start: 2, length: 1, pitches: ['G4'] }] });
     const id = () => song().tracks[0].regions[0].id;
     await did('edit_notes', { region: id(), transpose: 2, quantize: 0.5, remove: [{ from: 2, to: 3 }], add: [{ start: 3, length: 1, pitches: ['Bb4'] }] });
@@ -131,7 +131,7 @@ describe('actions', () => {
   });
 
   it('shapes sounds and saves presets', async () => {
-    await did('add_track', { type: 'drums', name: 'Drums' });
+    await did('add_track', { type: 'drums', name: 'Drums', instrument: 'studio-kit' });
     await did('set_effects', { track: 'Drums', effects: [{ type: 'reverb', settings: { mix: 0.3 } }, { type: 'eq', on: false }] });
     expect(song().tracks[0].effects).toMatchObject([{ type: 'reverb', on: true, params: { mix: 0.3 } }, { type: 'eq', on: false }]);
     expect(await failed('set_effects', { track: 'Drums', effects: [{ type: 'reverb', settings: { mix: 3 } }] })).toContain('mix must be from 0 to 1');
@@ -146,7 +146,7 @@ describe('actions', () => {
   });
 
   it('explains mistakes instead of making a mess', async () => {
-    await did('add_track', { type: 'instrument', name: 'Keys' });
+    await did('add_track', { type: 'instrument', name: 'Keys', instrument: 'piano' });
     const before = song();
     expect(await failed('write_notes', { track: 'Keys', start_bar: 1, bars: 1, notes: [{ start: 4, length: 1, pitches: ['C4'] }] })).toContain('end at beat 4');
     expect(await failed('write_notes', { track: 'Keys', start_bar: 1, bars: 1, notes: [{ start: 0, length: 1, pitches: ['H4'] }] })).toContain("isn't a pitch");
@@ -230,7 +230,7 @@ describe('conversations', () => {
     use('claude', 'claude-opus-5-6');
     const sent = pretend(
       claudeTurn([{ type: 'thinking', thinking: 'Setting the tempo.' }, { type: 'tool_use', id: 't1', name: 'set_song', input: { bpm: 90 } }, { type: 'tool_use', id: 't2', name: 'add_track', input: { type: 'spoon', name: 'x' } }], 'tool_use'),
-      claudeTurn([{ type: 'tool_use', id: 't3', name: 'add_track', input: { type: 'drums', name: 'Beat' } }], 'tool_use'),
+      claudeTurn([{ type: 'tool_use', id: 't3', name: 'add_track', input: { type: 'drums', name: 'Beat', instrument: 'studio-kit' } }], 'tool_use'),
       claudeTurn([{ type: 'text', text: 'Done!' }], 'end_turn'),
       claudeTurn([{ type: 'text', text: 'Hi again' }], 'end_turn'),
     );
@@ -404,7 +404,7 @@ describe('chatting through AI apps', () => {
       if (n === 1) {
         words(does, 'On it.');
         expect((await does.use('set_song', { bpm: 90 })).isError).toBe(false);
-        await does.use('add_track', { type: 'drums', name: 'Beat' });
+        await does.use('add_track', { type: 'drums', name: 'Beat', instrument: 'studio-kit' });
       }
       words(does, 'Done!');
       words(does, 'Anything else?');

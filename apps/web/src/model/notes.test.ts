@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { fromProgram, INSTRUMENTS, padFor, PADS } from './instruments';
+import { naturalRange, SOUNDS } from './sounds';
 import { clipPosition, growTo, moveNotes, quantize, resizeNotes, scale, setPatternLength, setStep, stepNotes } from './notes';
 import { midiRegion } from './project';
 import { loopTo, playedNotes } from './regions';
@@ -63,4 +64,17 @@ it('knows its drums, programs and keys', () => {
   for (let p = 0; p < 128; p++) expect(INSTRUMENTS.some((i) => i.id === fromProgram(p))).toBe(true);
   expect([...scale('G min')!].sort((a, b) => a - b)).toEqual([0, 2, 3, 5, 7, 9, 10]);
   expect(scale(undefined)).toBeNull();
+});
+
+it('has recordings for every instrument that needs them', () => {
+  const files = Object.keys(import.meta.glob('../../public/sounds/*.mp3', { query: '?url' }));
+  for (const { id, engineId, about } of INSTRUMENTS) {
+    expect(about, id).toBeTruthy();
+    // Numbers from 18 to 59 and from 87 belong to no synthesizer.
+    if (engineId >= 87) expect(SOUNDS[id], id).toBeTruthy();
+    if (SOUNDS[id]) expect(files, id).toContain(`../../public/sounds/${id}.mp3`);
+  }
+  expect(Object.keys(SOUNDS).filter((id) => !INSTRUMENTS.some((i) => i.id === id))).toEqual([]);
+  const [low, high] = naturalRange('bass')!;
+  expect(low).toBeLessThan(high);
 });

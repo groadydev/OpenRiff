@@ -1,39 +1,8 @@
+import { DRUM_GROUP, INSTRUMENTS } from './catalog';
 import type { Instrument, PadSettings, Track } from './types';
 
-export interface InstrumentInfo {
-  id: string;
-  name: string;
-  /** For synths, must match `def` in `crates/engine/src/instruments/synth.rs`. Drum kits start at 100. */
-  engineId: number;
-  group: string;
-}
-
-export const DRUM_GROUP = 'Drum kits';
-
-export const INSTRUMENTS: InstrumentInfo[] = [
-  { id: 'piano', name: 'Grand piano', engineId: 1, group: 'Keys' },
-  { id: 'electric-piano', name: 'Electric piano', engineId: 2, group: 'Keys' },
-  { id: 'organ', name: 'Pipe organ', engineId: 3, group: 'Keys' },
-  { id: 'guitar', name: 'Classical guitar', engineId: 4, group: 'Guitar and bass' },
-  { id: 'harp', name: 'Harp', engineId: 5, group: 'Orchestra' },
-  { id: 'strings', name: 'String section', engineId: 13, group: 'Orchestra' },
-  { id: 'bass', name: 'Bass guitar', engineId: 6, group: 'Guitar and bass' },
-  { id: 'synth-bass', name: 'Synth bass', engineId: 7, group: 'Synths' },
-  { id: 'sub-bass', name: 'Sub bass', engineId: 8, group: 'Synths' },
-  { id: 'classic', name: 'Classic synth', engineId: 0, group: 'Synths' },
-  { id: 'saw-lead', name: 'Saw lead', engineId: 9, group: 'Synths' },
-  { id: 'square-lead', name: 'Square lead', engineId: 10, group: 'Synths' },
-  { id: 'pad', name: 'Warm pad', engineId: 11, group: 'Synths' },
-  { id: 'pluck', name: 'Pluck', engineId: 12, group: 'Synths' },
-  { id: 'brass', name: 'Brass section', engineId: 14, group: 'Orchestra' },
-  { id: 'bells', name: 'Glockenspiel', engineId: 15, group: 'Mallets' },
-  { id: 'vibraphone', name: 'Vibraphone', engineId: 16, group: 'Mallets' },
-  { id: 'marimba', name: 'Marimba', engineId: 17, group: 'Mallets' },
-  { id: 'studio-kit', name: 'Studio kit', engineId: 100, group: DRUM_GROUP },
-  { id: 'analog-kit', name: 'Analog kit', engineId: 101, group: DRUM_GROUP },
-  { id: 'club-kit', name: 'Club kit', engineId: 102, group: DRUM_GROUP },
-  { id: 'lofi-kit', name: 'Lo-fi kit', engineId: 103, group: DRUM_GROUP },
-];
+export { DRUM_GROUP, INSTRUMENTS };
+export type { InstrumentInfo } from './catalog';
 
 /** Tracks from before there were several instruments used the classic synth. */
 const CLASSIC = INSTRUMENTS.find((i) => i.id === 'classic')!;
@@ -66,13 +35,24 @@ export const padFor = (pitch: number) => padIndex.get(pitch) ?? -1;
 
 export const DEFAULT_PAD: PadSettings = { level: 1, tune: 0, decay: 0 };
 
+/** Instruments for the General MIDI program numbers 0 to 127, eight on each line. */
+const GENERAL_MIDI = `
+piano piano electric-grand honky-tonk rhodes fm-piano harpsichord clavinet
+celesta bells music-box vibraphone marimba xylophone tubular-bells strumstick
+jazz-organ jazz-organ rock-organ organ chamber-organ accordion harmonica accordion
+guitar acoustic-guitar jazz-guitar clean-guitar muted-guitar crunch-guitar distorted-guitar clean-guitar
+upright-bass bass picked-bass bass bright-bass bright-bass synth-bass digital-bass
+violin violin cello contrabass tremolo-strings pizzicato harp timpani
+strings strings string-machine string-machine choir voice synth-choir rave-stab
+trumpet trombone tuba muted-trumpet french-horn brass synth-brass synth-brass
+soprano-sax alto-sax tenor-sax bari-sax oboe oboe bassoon clarinet
+piccolo flute recorder flute recorder flute whistle-lead ocarina
+square-lead saw-lead soft-lead chip-lead hard-lead voice supersaw reese-bass
+air-pad pad string-machine synth-choir glass-harmonica glass-pad air-pad sweep-pad
+music-box dark-pad dark-bell air-pad glass-pad dark-pad pad glass-pad
+zither banjo zither zither kalimba bagpipes violin erhu
+hand-chimes balafon steel-drums balafon timpani timpani impact fall
+muted-guitar air-pad riser music-box riser impact riser impact`.trim().split(/\s+/);
+
 /** The closest instrument to a General MIDI program number (0 to 127). */
-export function fromProgram(program: number): string {
-  const ranges: [number, string][] = [
-    [3, 'piano'], [5, 'electric-piano'], [7, 'piano'], [10, 'bells'], [11, 'vibraphone'], [13, 'marimba'],
-    [15, 'bells'], [23, 'organ'], [31, 'guitar'], [37, 'bass'], [39, 'synth-bass'], [44, 'strings'],
-    [45, 'pluck'], [46, 'harp'], [54, 'strings'], [63, 'brass'], [79, 'square-lead'], [80, 'square-lead'],
-    [87, 'saw-lead'], [103, 'pad'], [107, 'guitar'], [111, 'strings'], [115, 'marimba'],
-  ];
-  return ranges.find(([last]) => program <= last)?.[1] ?? 'classic';
-}
+export const fromProgram = (program: number): string => GENERAL_MIDI[program] ?? 'piano';

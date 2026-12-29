@@ -35,7 +35,7 @@ pub(crate) struct Zone {
 
 /// The longest a drum's tail can be boosted by the Length knob.
 const MAX_SWELL: f32 = 4.0;
-const DRUM_KITS: u32 = 100;
+const DRUM_KITS: std::ops::Range<u32> = 100..200;
 
 pub(super) struct Sampled {
     sample: Arc<Sample>,
@@ -59,7 +59,7 @@ pub(super) struct Sampled {
 impl Sound for Sampled {
     fn start(patch: &Patch, pitch: u8, velocity: f32, rate: f32, rng: &mut Rng) -> Option<Self> {
         let bank = patch.bank.as_ref()?;
-        let kit = patch.id >= DRUM_KITS;
+        let kit = DRUM_KITS.contains(&patch.id);
         let pad = if kit { Some(drums::pad_for(pitch)?) } else { None };
         let set = pad.map(|p| patch.pads[p]).unwrap_or_default();
         let shift = patch.octave as f32 * 12.0;

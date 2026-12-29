@@ -1,5 +1,14 @@
 # What's new
 
+## 0.4.0
+
+- 68 new recorded instruments: more pianos and electric pianos, acoustic, electric and distorted guitars, upright and picked bass, solo strings, brass, woodwinds, saxophones, voices, and instruments from around the world
+- 27 new synthesizers, such as 808, Reese and acid bass, supersaw, organs, chiptune, pads, risers and vinyl noise
+- 13 new drum kits: rock, jazz, brushes, trap, house, hard dance, breakbeat, boom bap, 80s, chip, Latin, hand drums and orchestral percussion
+- A new way to choose instruments, with search and a description of each
+- AIs now look up the genre before they write. The guide has over 670 genres and subgenres, with tempo, drum pattern, harmony, bass, instruments, form and what to avoid
+- AIs now know how every instrument sounds and what it suits
+
 ## 0.3.0
 
 - Drop audio, MIDI or video files on the row below your tracks, or click it to choose them. A line shows where they'll land

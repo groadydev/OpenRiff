@@ -1,6 +1,6 @@
 import { OCTAVES, type Analysis } from '../audio/analysis';
 import { newEffect } from './effects';
-import { instrumentInfo, isDrums } from './instruments';
+import { instrumentInfo } from './instruments';
 import type { Effect, EffectType, Role, Track } from './types';
 
 export const ROLES: { id: Role; name: string }[] = [
@@ -8,10 +8,6 @@ export const ROLES: { id: Role; name: string }[] = [
   { id: 'keys', name: 'Keys' }, { id: 'lead', name: 'Lead' }, { id: 'pad', name: 'Pads and strings' }, { id: 'music', name: 'Loop or backing' },
 ];
 
-const BY_INSTRUMENT: Record<string, Role> = {
-  guitar: 'guitar', harp: 'keys', strings: 'pad', pad: 'pad', bass: 'bass', 'synth-bass': 'bass', 'sub-bass': 'bass',
-  classic: 'keys', 'saw-lead': 'lead', 'square-lead': 'lead', brass: 'lead', pluck: 'lead',
-};
 const BY_NAME: [RegExp, Role][] = [
   [/\b(vox|vocals?|voice|sing(ing|er)?|rap|choir|harmon(y|ies)|adlibs?)\b/i, 'vocal'],
   [/\b(drums?|beat|kick|snare|hats?|hi-?hats?|perc(ussion)?|clap|break)\b/i, 'drums'],
@@ -23,7 +19,7 @@ const BY_NAME: [RegExp, Role][] = [
 export function knownRole(t: Track): Role | null {
   if (t.role) return t.role;
   if (t.source) return t.source;
-  if (t.kind === 'midi') return isDrums(t) ? 'drums' : BY_INSTRUMENT[instrumentInfo(t.instrument).id] ?? 'keys';
+  if (t.kind === 'midi') return instrumentInfo(t.instrument).role;
   return BY_NAME.find(([word]) => word.test(t.name))?.[1] ?? null;
 }
 

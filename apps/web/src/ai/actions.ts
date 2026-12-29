@@ -1,12 +1,14 @@
 import { OCTAVES } from '../audio/analysis';
 import { listProjects } from '../files/db';
 import { effectInfo, EFFECTS, fromPreset, newEffect, param, PRESETS, withReverb } from '../model/effects';
+import { lookUpGenres } from './genres';
 import { DEFAULT_PAD, instrumentInfo, INSTRUMENTS, isDrums, PADS } from '../model/instruments';
 import { MASTER_DIALS, MASTER_STYLES, TYPICAL } from '../model/master';
 import { ROLES } from '../model/mixing';
 import { growTo, inClip, MIN_NOTE, pitchName, quantize } from '../model/notes';
 import { barBeats, flatMapRegions, mapTrack, midiRegion, newAmpTrack, newInstrument, newTrack, projectEnd } from '../model/project';
 import { carve, endBeat, isLooped, lengthInBeats, loopTo, moveEnd, moveStart, newId, slice } from '../model/regions';
+import { naturalRange } from '../model/sounds';
 import type { Effect, MidiRegion, Note, Project, Region, Role, Track } from '../model/types';
 import { studio } from '../studio';
 import { check, type Schema } from './schema';
@@ -67,13 +69,18 @@ export function describeSong(p: Project) {
   };
 }
 
+/** Such as " Range E2-E6.", where recorded instruments sound natural. */
+function range(instrument: string): string {
+  const pitches = naturalRange(instrument);
+  return pitches ? ` Range ${pitches.map((p) => pitchName(p).replace('♯', '#')).join('-')}.` : '';
+}
+
 /** Everything there is to choose from. */
 export function describeChoices(): string {
   const setting = (p: (typeof EFFECTS)[number]['params'][number]) => `${p.name} ${p.options ? p.options.join('|') : `${p.min}..${p.max}`} (${p.options ? p.options[p.value] : p.value})`;
   const presets = [...studio.settings.presets.map((p) => ({ ...p, group: "The user's own" })), ...PRESETS];
   return [
-    `Instruments: ${INSTRUMENTS.filter((i) => i.engineId < 100).map((i) => `${i.id} (${i.name})`).join(', ')}`,
-    `Drum kits: ${INSTRUMENTS.filter((i) => i.engineId >= 100).map((i) => i.id).join(', ')}`,
+    ...[...new Set(INSTRUMENTS.map((i) => i.group))].map((g) => `${g}:\n${INSTRUMENTS.filter((i) => i.group === g).map((i) => `- ${i.id}: ${i.about}${range(i.id)}`).join('\n')}`),
     `Drums in every kit: ${PADS.map((p) => p.name).join(', ')}`,
     `Effects, with each setting's range and default:\n${EFFECTS.map((e) => `- ${e.type}: ${e.about}. ${e.params.map(setting).join(', ')}`).join('\n')}`,
     `Effect presets: ${presets.map((p) => `${p.name} [${p.group}]`).join(', ')}`,
@@ -238,8 +245,14 @@ export const ACTIONS: Action[] = [
   },
   {
     name: 'get_choices', reads: true, input: object({}),
-    description: 'Lists the instruments, drum kits, drums, effects with their settings, effect presets and mastering styles.',
+    description: 'Describes every instrument and drum kit by how it sounds and what it suits, and lists drums, effects with their settings, effect presets and mastering styles.',
     run: () => ({ text: describeChoices(), label: 'Looked through the sounds' }),
+  },
+  {
+    name: 'genre_guide', reads: true,
+    description: 'Explains genres and subgenres: tempo, a ready drum pattern, instruments, harmony, bass, melody, form, mix and what to avoid. Look up the genre before you write anything in it, instead of relying on memory. Knows hundreds, from boom bap to gamelan. Without names, lists them all.',
+    input: object({ genres: list(text('Name, as exact as you know it, such as "UK drill" or "bossa nova"'), 'One, or several to blend', 4) }),
+    run: ({ genres = [] }) => ({ text: lookUpGenres(genres), label: genres.length ? `Read about ${genres.join(', ')}` : 'Looked through the genres' }),
   },
   {
     name: 'get_notes', reads: true, input: object({ region: REGION }, ['region']),
@@ -295,10 +308,11 @@ export const ACTIONS: Action[] = [
     name: 'add_track', description: 'Adds an empty track and returns its id. Use write_notes or write_beat to fill it. Recordings and imported files can only be added by the user.',
     input: object({
       type: text('audio, guitar and bass are for recordings. Guitar and bass start with an amp.', ['instrument', 'drums', 'audio', 'guitar', 'bass']),
-      name: text('Name'), instrument: text('For instrument and drums tracks', INSTRUMENTS.map((x) => x.id)), ...MIX,
+      name: text('Name'), instrument: text('Needed for instrument and drums tracks', INSTRUMENTS.map((x) => x.id)), ...MIX,
     }, ['type', 'name']),
     run: (i) => {
       const midi = i.type === 'instrument' || i.type === 'drums';
+      if (midi && !i.instrument) throw new Error('Say which instrument or drum kit it plays. get_choices describes them all.');
       const p = song();
       const track = i.type === 'guitar' || i.type === 'bass' ? newAmpTrack(i.type, p) : newTrack(midi ? 'midi' : 'audio', p, undefined, i.instrument ?? (i.type === 'drums' ? 'studio-kit' : 'piano'));
       if (midi && isDrums(track) !== (i.type === 'drums')) throw new Error(`${i.instrument} doesn't fit a track of type ${i.type}.`);
@@ -351,7 +365,12 @@ export const ACTIONS: Action[] = [
       if (late) throw new Error(`A note starts at beat ${late.start}, but ${i.bars} bars end at beat ${length}. Beats count from 0 at the start of the region.`);
       const region = { ...midiRegion(notes, length, i.name?.trim() || track.name, fromBar(i.start_bar, p)), length: length * (i.repeat ?? 1) };
       put(track, region);
-      return { text: `Wrote region ${short(region.id)} with ${notes.length} notes, ending at bar ${toBar(region.start + region.length, p)}.`, label: `Wrote ${notes.length} notes for ${track.name}` };
+      const { id } = instrumentInfo(track.instrument);
+      const [low, high] = naturalRange(id) ?? [0, 127];
+      const shift = (track.instrument?.octave ?? 0) * 12;
+      const outside = notes.filter((n) => n.pitch + shift < low || n.pitch + shift > high).length;
+      const hint = outside ? ` Notes outside where ${id} sounds natural: ${outside}.${range(id)}` : '';
+      return { text: `Wrote region ${short(region.id)} with ${notes.length} notes, ending at bar ${toBar(region.start + region.length, p)}.${hint}`, label: `Wrote ${notes.length} notes for ${track.name}` };
     },
   },
   {
