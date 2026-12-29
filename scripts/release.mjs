@@ -33,11 +33,8 @@ function download(pattern) {
   return { url: address(name), signature };
 }
 
-const mac = download(/\.app\.tar\.gz$/);
 const platforms = {
   'windows-x86_64': download(/-setup\.exe$/),
-  'darwin-aarch64': mac,
-  'darwin-x86_64': mac,
   'linux-x86_64': download(/\.AppImage$/),
   'linux-x86_64-deb': download(/\.deb$/),
   android: download(/\.apk$/),

@@ -1,6 +1,6 @@
 # OpenRiff
 
-A free, open-source music studio for Windows, macOS, Linux, Android and the browser. If you know BandLab, you'll know your way around.
+A free, open-source music studio for Windows, Linux, Android and the browser. If you know BandLab, you'll know your way around.
 
 ## What works today
 
@@ -36,17 +36,16 @@ Every version is on the [releases page](https://github.com/groadydev/OpenRiff/re
 | System | File | Good to know |
 | --- | --- | --- |
 | Windows | `-setup.exe` | Windows may warn that it doesn't know the publisher. Choose **More info**, then **Run anyway**. |
-| macOS 11 or newer | `.dmg` | Apple hasn't checked the app, so the first time you have to allow it under **System Settings → Privacy & Security**. |
 | Linux | `.AppImage` or `.deb` | |
 | Android 8 or newer | `_android.apk` | Your phone asks you to allow installing apps from your browser. |
 
-The iPhone app is on hold. Version 0.2.0 was the last one with it.
+The Mac and iPhone apps are on hold. The last versions with them were [0.3.0](https://github.com/groadydev/OpenRiff/releases/tag/v0.3.0) for Mac and [0.2.0](https://github.com/groadydev/OpenRiff/releases/tag/v0.2.0) for iPhone.
 
 ### Updates
 
 OpenRiff looks for a new version when it opens, and once a day after that. It asks GitHub for this and sends nothing about you or your songs. When there is one, choose **Update**. You can also look yourself, or turn this off, under **Menu → Settings**.
 
-- **Windows, macOS and Linux** download and install the new version. On Linux, this works with both files.
+- **Windows and Linux** download and install the new version. On Linux, this works with both files.
 - **Android** downloads it, then Android asks whether to install it.
 
 Your song is saved first, and updates that aren't signed with OpenRiff's own key are refused.

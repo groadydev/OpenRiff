@@ -8,6 +8,7 @@
 - A new way to choose instruments, with search and a description of each
 - AIs now look up the genre before they write. The guide has over 670 genres and subgenres, with tempo, drum pattern, harmony, bass, instruments, form and what to avoid
 - AIs now know how every instrument sounds and what it suits
+- The Mac app is on hold, so there's no new version of it for now
 
 ## 0.3.0
 
