@@ -85,7 +85,7 @@ In a song, open **AI** at the bottom right, connect an AI, and tell it what you 
 
 If you'd rather stay in an app such as Claude Desktop, turn on **Let AI apps control OpenRiff** in the AI settings of the desktop app and follow the steps there. It uses the [Model Context Protocol](https://modelcontextprotocol.io) (MCP).
 
-The AI you choose gets your messages and the song's tracks, notes, settings and lyrics, but never your recordings. The desktop app keeps your key in the system's password store. The browser version keeps it in the browser, so only connect there on a device you trust.
+The AI you choose gets your messages and the song's tracks, notes, settings and lyrics, but never your recordings. It checks how the song sounds before it's done: every AI gets a report on the instruments, playing, notes and mix, and those that can hear (Gemini, and many on OpenRouter) also get up to a minute of the song's instruments as sound. The desktop app keeps your key in the system's password store. The browser version keeps it in the browser, so only connect there on a device you trust.
 
 ## How it fits together
 

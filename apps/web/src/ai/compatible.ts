@@ -1,4 +1,5 @@
 import { ACTIONS } from './actions';
+import type { Clip } from './ears';
 import { readEvents, request } from './net';
 import { errorDetail, explain, ServiceError, unreachable, type Connection, type Model, type Service } from './services';
 import { CUT_OFF, DECLINED, readCall, type Answered, type Listener, type Reply, type Session } from './session';
@@ -37,7 +38,7 @@ export async function listCompatibleModels(service: Service, url: string, key: s
   if (service.id === 'openrouter') {
     const models: Model[] = all.filter((m) => m.supported_parameters?.includes('tools') && !/:batch$/.test(m.id))
       .sort((a, b) => b.created - a.created)
-      .map((m) => ({ id: m.id, name: m.name ?? m.id, ...(Number(m.pricing?.prompt) === 0 && Number(m.pricing?.completion) === 0 && { free: true }) }));
+      .map((m) => ({ id: m.id, name: m.name ?? m.id, ...(Number(m.pricing?.prompt) === 0 && Number(m.pricing?.completion) === 0 && { free: true }), ...(m.architecture?.input_modalities?.includes('audio') && { hears: true }) }));
     // Someone who never paid can't use the others, so don't start with one of those.
     const start = account?.is_free_tier && (FREE_START.map((id) => models.find((m) => m.id === id)).find((m) => m) ?? models.find((m) => m.free));
     return models.map((m) => (m === start ? { ...m, start: true } : m));
@@ -46,13 +47,17 @@ export async function listCompatibleModels(service: Service, url: string, key: s
   return models.filter((m) => service.id !== 'openai' || /^(gpt-[5-9]|o\d)/.test(m.id)).sort((a, b) => b.created - a.created).map(({ id }) => ({ id, name: id, ...(service.id === 'gemini' && FREE_GEMINI.test(id) && { free: true }) }));
 }
 
+const MOST_SOUNDS = 2;
+
 /** The format that OpenAI once introduced and most services now understand. */
 export class ChatSession implements Session {
   model: Model;
   private url: string;
   private key: string;
   /** `by` is the model that said it. */
-  private messages: { by?: string; message: any }[] = [];
+  private messages: { by?: string; message: any; sounds?: Clip[] }[] = [];
+  /** Models that turned out not to take sound after all. */
+  private deaf = new Set<string>();
 
   constructor(private service: Service, connection: Connection, private system: string) {
     this.model = connection.model;
@@ -60,15 +65,24 @@ export class ChatSession implements Session {
     this.key = connection.key;
   }
 
-  say(text: string) {
+  get hears() {
+    const able = this.service.id === 'gemini' ? /^gemini/.test(this.model.id) : this.service.id === 'openrouter' && !!this.model.hears;
+    return able && !this.deaf.has(this.model.id);
+  }
+
+  say(text: string, sound?: Clip) {
     // Some models need the two sides to take turns, also after an answer that was stopped.
     const last = this.messages.at(-1);
-    if (last?.message.role === 'user') last.message = { role: 'user', content: `${last.message.content}\n\n${text}` };
-    else this.messages.push({ message: { role: 'user', content: text } });
+    if (last?.message.role === 'user') {
+      last.message = { role: 'user', content: `${last.message.content}\n\n${text}` };
+      if (sound) last.sounds = [...last.sounds ?? [], sound];
+    } else this.messages.push({ message: { role: 'user', content: text }, ...(sound && { sounds: [sound] }) });
   }
 
   answer(results: Answered[]) {
     for (const r of results) this.messages.push({ message: { role: 'tool', tool_call_id: r.id, content: r.text } });
+    // Results can only be text, so sound comes after them.
+    for (const { sound } of results) if (sound) this.say(sound.about, sound);
   }
 
   /** Sends the conversation, and gives the answer piece by piece. */
@@ -77,7 +91,26 @@ export class ChatSession implements Session {
   }
 
   async reply(on: Listener, signal: AbortSignal): Promise<Reply> {
-    const messages = this.messages.map(({ by, message }) => {
+    const sent = this.hears && this.messages.some((m) => m.sounds);
+    try {
+      return await this.attempt(on, signal);
+    } catch (e) {
+      // Not every place that runs a model takes sound, even if the model does.
+      if (!sent || signal.aborted || !(e instanceof ServiceError) || !/audio|modalit|multimodal|content.*(type|part)/i.test(e.message)) throw e;
+      this.deaf.add(this.model.id);
+      return this.attempt(on, signal);
+    }
+  }
+
+  private async attempt(on: Listener, signal: AbortSignal): Promise<Reply> {
+    // Sound is large, so only the latest is sent again.
+    const latest = this.hears ? this.messages.flatMap((m) => m.sounds ?? []).slice(-MOST_SOUNDS) : [];
+    const messages = this.messages.map(({ by, message, sounds }) => {
+      if (sounds) {
+        const kept = sounds.filter((s) => latest.includes(s));
+        const text = kept.length ? message.content : `${message.content}\n\n(The sound is no longer here.)`;
+        return { ...message, content: kept.length ? [{ type: 'text', text }, ...kept.map((s) => ({ type: 'input_audio', input_audio: { data: s.data, format: 'wav' } }))] : text };
+      }
       if (!by || by === this.model.id) return message;
       // A model can't read what another one thought.
       const { reasoning_details: _, reasoning_content: __, ...rest } = message;

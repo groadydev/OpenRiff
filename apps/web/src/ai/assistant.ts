@@ -2,8 +2,10 @@ import { useSyncExternalStore } from 'react';
 import { inApp, isDesktop } from '../audio/backend';
 import type { Project } from '../model/types';
 import { studio } from '../studio';
-import { describeSong, perform, type Outcome } from './actions';
-import { QUICKSTART, SYSTEM } from './guide';
+import { describeSong, hasHeard, perform, type Outcome } from './actions';
+import { rememberGenres } from './ears';
+import { describeGenre, mentionedGenres } from './genres';
+import { QUICKSTART, REVIEW, SYSTEM } from './guide';
 import { loadConnection, saveConnection } from './keys';
 import { login, returnFromLogin } from './login';
 import { ABOUT, McpServer } from './mcp';
@@ -139,7 +141,12 @@ class Assistant {
     this.loading = connection.service;
     // Only to choose from, so it doesn't matter if this fails.
     const found = await listModels(serviceInfo(connection.service), connection.url, connection.key).catch(() => []);
-    if (this.state.connection?.service === connection.service && !this.state.models.length) this.set({ models: found });
+    const now = this.state.connection;
+    if (now?.service !== connection.service || this.state.models.length) return;
+    // What is known about the chosen model may have changed since it was saved.
+    const model = found.find((m) => m.id === now.model.id);
+    this.set({ models: found, ...(model && { connection: { ...now, model } }) });
+    if (model && this.session) this.session.model = model;
   }
 
   async signInWithBrowser() {
@@ -233,7 +240,11 @@ class Assistant {
     await this.answering;
     await studio.newProject();
     studio.set({ side: 'assistant' });
-    await this.send(idea, QUICKSTART);
+    // The guide's own words go along, so that it can't be skipped.
+    const genres = mentionedGenres(idea);
+    rememberGenres(genres.map((e) => e.genre.name));
+    const known = genres.length ? `From the genre guide, for the styles that the description seems to name:\n\n${genres.map(describeGenre).join('\n\n')}\n\n` : '';
+    await this.send(idea, `${known}${QUICKSTART}`);
   }
 
   /** Sends a message. The AI also gets the `brief`, which isn't shown. */
@@ -257,6 +268,7 @@ class Assistant {
       const session = (this.session ??= await openSession(connection, SYSTEM));
       session.say(this.withSong(brief + text.trim()));
       problem = await this.work(session, entry, stopper.signal);
+      if (!problem && this.needsReview(before, !!brief)) problem = await this.review(session, entry, stopper.signal);
     } catch (e) {
       if (!stopper.signal.aborted) {
         console.error(e);
@@ -272,6 +284,26 @@ class Assistant {
       }));
       if (this.stopper === stopper) this.set({ working: false });
     }
+  }
+
+  /** Whether the AI made so much that it should hear the result before it's done, and hasn't. */
+  private needsReview(before: Project, whole: boolean) {
+    const { project } = studio.state;
+    const known = new Set(before.tracks.map((t) => t.id));
+    const added = project.tracks.filter((t) => !known.has(t.id) && t.regions.length).length;
+    return project.id === before.id && added >= (whole ? 1 : 3) && !hasHeard(project);
+  }
+
+  /** Has the AI listen to what it made, and fix what's wrong. */
+  private async review(session: Session, entry: number, signal: AbortSignal): Promise<string> {
+    const outcome = await perform('listen', {});
+    signal.throwIfAborted();
+    // It's a bonus, so the song is fine without it.
+    if (outcome.failed || this.session !== session) return '';
+    this.addAction(entry, outcome);
+    const sound = session.hears ? await outcome.hear?.().catch(() => undefined) : undefined;
+    session.say(`${REVIEW}\n\n${outcome.text}${sound ? `\n\n${sound.about}` : ''}`, sound);
+    return this.work(session, entry, signal);
   }
 
   /** Lets the AI answer and act until it's done. Returns what the user should know, if anything. */
@@ -303,7 +335,8 @@ class Assistant {
         }
         const outcome = call.broken ? { text: call.broken, label: 'Had to start over', failed: true } : await perform(call.name, call.input);
         if (!signal.aborted || !outcome.failed) this.addAction(entry, outcome);
-        results.push({ id: call.id, text: outcome.text, failed: outcome.failed });
+        const sound = session.hears && 'hear' in outcome ? await outcome.hear?.().catch(() => undefined) : undefined;
+        results.push({ id: call.id, text: outcome.text, failed: outcome.failed, ...(sound && { sound }) });
       }
       session.answer(results);
       if (this.session !== session) return '';

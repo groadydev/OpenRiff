@@ -1,5 +1,12 @@
 # What's new
 
+## 0.5.0
+
+- AIs now listen to what they make. Gemini and many AIs on OpenRouter hear the song itself, and every AI gets a report on what a listener would object to
+- After making a song, the AI has to listen to it and fix what's wrong before it's done
+- AIs are told when they choose a synthesizer that doesn't fit the genre, and what to use instead
+- Quickstart gives the AI the genre guide's page on the styles you name
+
 ## 0.4.0
 
 - 68 new recorded instruments: more pianos and electric pianos, acoustic, electric and distorted guitars, upright and picked bass, solo strings, brass, woodwinds, saxophones, voices, and instruments from around the world

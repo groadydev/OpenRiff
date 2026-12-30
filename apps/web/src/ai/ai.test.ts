@@ -73,6 +73,7 @@ const { assistant } = await import('./assistant');
 const { serviceInfo, listModels, preferredModel } = await import('./services');
 const { toEcho } = await import('./claude');
 const { isOurs } = await import('./agents');
+const { mentionedGenres } = await import('./genres');
 
 const song = () => studio.state.project;
 const did = async (name: string, input: unknown = {}) => {
@@ -375,6 +376,106 @@ describe('conversations', () => {
     await assistant.send('Go on');
     expect(sent[1].messages[2].content.map((c: any) => c.is_error)).toEqual([false, true]);
     expect(shown()).toEqual(['OK']);
+  });
+});
+
+// --- Listening ----------------------------------------------------------------------
+
+describe('listening', () => {
+  const analysis = { lufs: -14, peak: -1, bands: Array(10).fill(-20) };
+  beforeEach(() => {
+    vi.spyOn(studio, 'listen').mockResolvedValue(analysis);
+    vi.spyOn(studio, 'listenToEach').mockImplementation(async (_, tracks) => tracks.map(() => analysis));
+    vi.spyOn(studio, 'bounce').mockResolvedValue({ rate: 48000, channels: [new Float32Array(4800), new Float32Array(4800)] });
+    vi.stubGlobal('OfflineAudioContext', class {
+      destination = {};
+      constructor(public channels: number, public frames: number) {}
+      createBuffer() { return { copyToChannel() {} }; }
+      createBufferSource() { return { connect() {}, start() {} }; }
+      async startRendering() { return { getChannelData: () => new Float32Array(this.frames) }; }
+    });
+  });
+  const part = async (name: string, instrument: string, velocity?: number) => {
+    const text = await did('add_track', { type: 'instrument', name, instrument });
+    await did('write_notes', { track: name, start_bar: 1, bars: 2, notes: Array.from({ length: 8 }, (_, i) => ({ start: i, length: 1, pitches: ['C4'], velocity: velocity ?? 70 + i * 4 })) });
+    return text;
+  };
+
+  it('objects to synths where the genre has real instruments', async () => {
+    expect(await part('Early', 'saw-lead')).toContain('genre_guide');
+    await did('delete_track', { track: 'Early' });
+    await did('genre_guide', { genres: ['bossa nova'] });
+    const said = await part('Tune', 'saw-lead');
+    expect(said).toMatch(/Bossa nova doesn't normally use.*update_track/);
+    expect(await part('Keys', 'guitar', 90)).not.toContain('synthesizer');
+    const report = await did('listen');
+    expect(report).toContain('Synthesizers where Bossa nova would have real instruments: Tune (saw-lead)');
+    expect(report).toContain('Every note is equally loud, which sounds like a machine: Keys (guitar)');
+    expect(report).toContain('There are no drums');
+    expect(await did('update_track', { track: 'Tune', instrument: 'flute' })).toBe('Done.');
+    expect(await did('listen')).not.toContain('Synthesizers');
+    // Genres made of synths may use them.
+    await did('genre_guide', { genres: ['trance'] });
+    expect(await part('Lead', 'saw-lead')).not.toContain('synthesizer');
+    expect(await failed('listen', { from_bar: 90 })).toContain('ends at bar 3');
+  });
+
+  it('finds the genres that a description names', () => {
+    const named = (text: string) => mentionedGenres(text).map((e) => e.genre.name);
+    expect(named('A moody deep house track')).toEqual(['Deep house']);
+    expect(named('Bossa nova with some boom-bap drums')).toEqual(['Bossa nova', 'Boom bap']);
+    expect(named('Something for my cat')).toEqual([]);
+  });
+
+  const call = (id: string, name: string, input: object) => ({ choices: [{ delta: { tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(input) } }] }, finish_reason: 'tool_calls' }] });
+  const says = (content: string) => () => stream([{ choices: [{ delta: { content }, finish_reason: 'stop' }] }]);
+  const notes = { track: 'Tune', start_bar: 1, bars: 1, notes: [{ start: 0, length: 1, pitches: ['C4'] }] };
+
+  it('lets AIs that can hear have the sound, and checks a whole song before it is done', async () => {
+    use('gemini', 'gemini-4-hydrogen');
+    const sent = pretend(
+      () => stream([call('a', 'add_track', { type: 'instrument', name: 'Tune', instrument: 'piano' })]),
+      () => stream([call('b', 'write_notes', notes)]),
+      says('All done.'),
+      () => stream([call('c', 'listen', { track: 'Tune' })]),
+      says('Now it is.'),
+    );
+    await assistant.quickstart('A bossa nova');
+    expect(shown()).toEqual(['Added Tune', expect.any(String), 'All done.', 'Listened to the song', 'Listened to Tune', 'Now it is.']);
+    expect(sent[0].messages[1].content).toMatch(/# Bossa nova/);
+    const review = sent[3].messages.at(-1);
+    expect(review.role).toBe('user');
+    expect(review.content[0].text).toMatch(/Before you finish[\s\S]*problems[\s\S]*bars 1 to 2/);
+    expect(review.content[1]).toMatchObject({ type: 'input_audio', input_audio: { format: 'wav', data: expect.stringMatching(/^UklGR/) } });
+    expect(sent[4].messages.slice(-2)).toMatchObject([{ role: 'tool', tool_call_id: 'c' }, { role: 'user', content: [{ type: 'text' }, { type: 'input_audio' }] }]);
+    expect(sent).toHaveLength(5);
+  });
+
+  it('goes on without sound where that is not possible', async () => {
+    use('gemini', 'gemini-4-hydrogen');
+    await part('Tune', 'piano');
+    const sent = pretend(
+      () => stream([call('a', 'listen', {})]),
+      () => new Response('{"error":{"message":"Audio input is not supported."}}', { status: 400 }),
+      says('Fine.'),
+    );
+    await assistant.send('How is it?');
+    expect(shown()).toEqual(['Listened to the song', 'Fine.']);
+    expect(JSON.stringify(sent[1])).toContain('input_audio');
+    expect(JSON.stringify(sent[2])).not.toContain('input_audio');
+    // Others only get the report.
+    use('openrouter', 'some/model');
+    const others = pretend(() => stream([call('a', 'listen', {})]), says('Fine.'));
+    await assistant.send('How is it?');
+    expect(others[1].messages.at(-1)).toMatchObject({ role: 'tool' });
+  });
+
+  it('never sends recordings', async () => {
+    await part('Tune', 'piano');
+    await did('add_track', { type: 'audio', name: 'Voice' });
+    const { hear } = await perform('listen', {});
+    expect((await hear!())!.about).toContain('recordings are left out');
+    expect(vi.mocked(studio.bounce).mock.calls[0][0].tracks.map((t) => t.name)).toEqual(['Tune']);
   });
 });
 

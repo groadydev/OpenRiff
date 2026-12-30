@@ -214,7 +214,7 @@ export function Setup({ onDone, back = 'Back to chat' }: { onDone?: () => void; 
 
       <h3>What is shared</h3>
       <p className="hint">
-        Your messages, and the song's tracks, notes, settings and lyrics, go to the AI you choose. Recordings never do.
+        Your messages, and the song's tracks, notes, settings and lyrics, go to the AI you choose. AIs that can hear also get the sound of your instruments. Recordings never leave your device.
         {connection && isApp(connection.service) ? '' : isDesktop ? " Your key is kept in your system's password store." : isPhone ? ' Your key is kept in this app on your phone.' : ' Your key is kept in this browser, so only connect on a device you trust.'} The AI service may charge you for use.
       </p>
     </div>

@@ -1,4 +1,5 @@
 import type { Outcome } from './actions';
+import type { Clip } from './ears';
 import type { Model } from './services';
 
 export interface Call {
@@ -13,6 +14,8 @@ export interface Answered {
   id: string;
   text: string;
   failed: boolean;
+  /** What it sounds like, for AIs that can hear. */
+  sound?: Clip;
 }
 
 export interface Reply {
@@ -39,8 +42,10 @@ export interface Listener {
  */
 export interface Session {
   model: Model;
-  /** Adds what the user says. */
-  say(text: string): void;
+  /** Whether the AI can take in sound, and not only text. */
+  hears?: boolean;
+  /** Adds what the user says. The sound is only for AIs that hear. */
+  say(text: string, sound?: Clip): void;
   /** Adds what came out of each action the AI asked for. */
   answer(results: Answered[]): void;
   /** Lets the AI respond. If this fails or is stopped, the conversation can still go on. */

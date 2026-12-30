@@ -7,7 +7,7 @@ import roots from './roots';
 export const FAMILIES: Family[] = [...popular, ...electronic, ...roots];
 
 const ENTRIES = FAMILIES.flatMap((family) => family.genres.map((genre) => ({ family, genre })));
-type Entry = (typeof ENTRIES)[number];
+export type Entry = (typeof ENTRIES)[number];
 
 const simple = (text: string) => ` ${text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim()} `;
 const joined = (text: string) => simple(text).replace(/ /g, '');
@@ -43,6 +43,25 @@ export function findGenres(query: string, most = 3): Entry[] {
   const found = ENTRIES.map((e) => ({ e, s: score(e) })).filter((x) => x.s >= 20).sort((a, b) => b.s - a.s);
   // An exact name needs no alternatives.
   return found.slice(0, found[0]?.s >= 1000 ? 1 : most).map((x) => x.e);
+}
+
+/** The genre that a name most likely means. */
+export const bestGenre = (query: string): Entry | undefined => findGenres(query)[0];
+
+/** The genres that a description mentions by name, at most three. */
+export function mentionedGenres(description: string): Entry[] {
+  const said = simple(description);
+  const found = ENTRIES.flatMap((e) => {
+    const length = Math.max(0, ...names(e.genre).map(simple).filter((n) => said.includes(n)).map((n) => n.length));
+    return length ? [{ e, length }] : [];
+  }).sort((a, b) => b.length - a.length);
+  // "Deep house" isn't also "house".
+  const kept: { e: Entry; name: string }[] = [];
+  for (const { e } of found) {
+    const name = names(e.genre).map(simple).filter((n) => said.includes(n)).sort((a, b) => b.length - a.length)[0];
+    if (!kept.some((k) => k.name.includes(name))) kept.push({ e, name });
+  }
+  return kept.slice(0, 3).map((k) => k.e);
 }
 
 function describeGroove(id: string): string {

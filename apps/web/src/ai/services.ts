@@ -86,6 +86,8 @@ export interface Model {
   free?: boolean;
   /** The best one to start with, for this user. */
   start?: boolean;
+  /** Can listen to sound. */
+  hears?: boolean;
   /** What a Claude model supports. */
   traits?: { fallbacks: boolean; updates: boolean; maxTokens: number };
 }

@@ -1,6 +1,7 @@
 import { OCTAVES } from '../audio/analysis';
 import { listProjects } from '../files/db';
 import { effectInfo, EFFECTS, fromPreset, newEffect, param, PRESETS, withReverb } from '../model/effects';
+import { adviseInstrument, clip, findProblems, rememberGenres, type Clip } from './ears';
 import { lookUpGenres } from './genres';
 import { DEFAULT_PAD, instrumentInfo, INSTRUMENTS, isDrums, PADS } from '../model/instruments';
 import { MASTER_DIALS, MASTER_STYLES, TYPICAL } from '../model/master';
@@ -29,6 +30,8 @@ export interface Result {
   text: string;
   /** For the person: what was done, in a few words. */
   label: string;
+  /** The sound itself, for AIs that can hear. */
+  hear?: () => Promise<Clip | undefined>;
 }
 
 // --- Describing the song ----------------------------------------------------
@@ -204,6 +207,38 @@ function trackSettings(t: Track, i: any): Track {
   return i.reverb === undefined ? out : withReverb(out, i.reverb);
 }
 
+// --- Listening ---------------------------------------------------------------------
+
+let heard: Project | null = null;
+/** Whether an AI has listened to the whole song as it is now. */
+export const hasHeard = (p: Project) => heard === p;
+
+/** How the tracks and sections of the whole song compare, and what is wrong with it. */
+async function listenClosely(p: Project) {
+  const problems = findProblems(p);
+  const soloed = p.tracks.some((t) => t.soloed);
+  const tracks = p.tracks.filter((t) => t.regions.length && !t.muted && (!soloed || t.soloed));
+  const levels = await studio.listenToEach(p, tracks);
+  const top = Math.max(...levels.map((l) => l.lufs));
+  const below = tracks.map((t, i) => ({ name: t.name, by: levels[i].lufs < -65 ? null : round(top - levels[i].lufs, 1) }));
+  const buried = below.filter((b) => b.by === null || b.by > 20);
+  if (buried.length) problems.push(`Hardly audible next to the rest: ${buried.map((b) => b.name).join(', ')}. Raise the volume, or run mix_and_master when the music is done.`);
+  // The loudness of up to eight equal parts of the song shows whether it goes anywhere.
+  const bar = barBeats(p);
+  const bars = Math.ceil(projectEnd(p) / bar);
+  const step = Math.max(4, Math.ceil(bars / 8 / 4) * 4);
+  const parts = [];
+  for (let at = 0; bars >= 12 && at < bars; at += step) {
+    const end = Math.min(projectEnd(p), (at + step) * bar);
+    if (end > at * bar) parts.push({ bar: at + 1, lufs: (await studio.listen(p, at * bar, end)).lufs });
+  }
+  return {
+    db_below_loudest_track: Object.fromEntries(below.map((b) => [b.name, b.by ?? 'silent'])),
+    ...(parts.length && { loudness_from_bar: Object.fromEntries(parts.map((s) => [s.bar, s.lufs < -65 ? 'silent' : round(s.lufs, 1)])) }),
+    problems: problems.length ? problems : 'None found. Notes that clash or a dull melody are for you to judge.',
+  };
+}
+
 // --- The actions ------------------------------------------------------------------
 
 const text = (description: string, options?: string[]): Schema => ({ type: 'string', description, ...(options && { enum: options }) });
@@ -252,7 +287,10 @@ export const ACTIONS: Action[] = [
     name: 'genre_guide', reads: true,
     description: 'Explains genres and subgenres: tempo, a ready drum pattern, instruments, harmony, bass, melody, form, mix and what to avoid. Look up the genre before you write anything in it, instead of relying on memory. Knows hundreds, from boom bap to gamelan. Without names, lists them all.',
     input: object({ genres: list(text('Name, as exact as you know it, such as "UK drill" or "bossa nova"'), 'One, or several to blend', 4) }),
-    run: ({ genres = [] }) => ({ text: lookUpGenres(genres), label: genres.length ? `Read about ${genres.join(', ')}` : 'Looked through the genres' }),
+    run: ({ genres = [] }) => {
+      rememberGenres(genres);
+      return { text: lookUpGenres(genres), label: genres.length ? `Read about ${genres.join(', ')}` : 'Looked through the genres' };
+    },
   },
   {
     name: 'get_notes', reads: true, input: object({ region: REGION }, ['region']),
@@ -269,21 +307,31 @@ export const ACTIONS: Action[] = [
     },
   },
   {
-    name: 'listen', reads: true, input: object({ track: text('Track id. Leave out to hear the whole song.') }),
-    description: 'Measures how the song or one track sounds: loudness, peak and tone balance. Use it to judge a mix with facts instead of guessing. Takes a few seconds.',
-    run: async ({ track: id }) => {
+    name: 'listen', reads: true,
+    input: object({ track: text('Track id. Leave out to hear the whole song.'), from_bar: { ...BAR, description: 'Listen from here. Leave out for everything.' }, to_bar: { ...BAR, description: 'Listen until here' } }),
+    description: 'Plays the song or one track to you, up to a minute at a time if you can hear, and reports what a listener would object to: synthesizers that do not belong, stiff playing, wrong notes, buried tracks, sections that never change, loudness and tone. Use it after writing the main parts and again when you think you are done, and fix what it finds. Takes a few seconds.',
+    run: async ({ track: id, from_bar, to_bar }) => {
       const p = song();
       const track = id ? findTrack(id) : undefined;
       if (!(track ? track.regions : p.tracks.flatMap((t) => t.regions)).length) throw new Error('There is nothing to hear yet.');
-      const { lufs, peak, bands } = await studio.listen(track ? { ...p, master: undefined, tracks: [{ ...track, muted: false, soloed: false }] } : p);
+      const from = from_bar === undefined ? undefined : fromBar(from_bar, p);
+      const to = to_bar === undefined ? undefined : fromBar(to_bar, p);
+      if ((from ?? 0) >= Math.min(to ?? Infinity, projectEnd(p))) throw new Error(`There is nothing there. The song ends at bar ${toBar(projectEnd(p), p)}, and to_bar must come after from_bar.`);
+      const what = track ? { ...p, master: undefined, tracks: [{ ...track, muted: false, soloed: false }] } : p;
+      const { lufs, peak, bands } = await studio.listen(what, from, to === undefined ? undefined : Math.min(to, projectEnd(p)));
       if (lufs < -65) return { text: 'It is silent. Check muted tracks, volumes and that regions have notes.', label: `Listened to ${track?.name ?? 'the song'}` };
+      const whole = !track && from === undefined && to === undefined;
+      const more = whole ? await listenClosely(p) : {};
+      if (whole) heard = p;
       const middle = (bands[4] + bands[5] + bands[6] - TYPICAL[4] - TYPICAL[5] - TYPICAL[6]) / 3;
       return {
         text: JSON.stringify({
           loudness_lufs: round(lufs, 1), peak_db: round(peak, 1), ...(peak > 0 && { warning: 'It clips above 0 dB.' }),
           [track ? 'octave_levels_db' : 'octaves_compared_to_finished_songs_db']: Object.fromEntries(OCTAVES.map((hz, i) => [`${Math.round(hz)} Hz`, round(track ? bands[i] : bands[i] - TYPICAL[i] - middle, 1)])),
+          ...more,
         }),
         label: `Listened to ${track?.name ?? 'the song'}`,
+        hear: () => clip(what, from, to),
       };
     },
   },
@@ -319,7 +367,7 @@ export const ACTIONS: Action[] = [
       const added = trackSettings(track, { ...i, instrument: midi ? undefined : i.instrument });
       change((q) => ({ ...q, tracks: [...q.tracks, added] }));
       studio.select([], added.id);
-      return { text: `Added track ${short(added.id)}.`, label: `Added ${added.name}` };
+      return { text: `Added track ${short(added.id)}.${midi ? adviseInstrument(p, i.instrument ?? 'studio-kit') : ''}`, label: `Added ${added.name}` };
     },
   },
   {
@@ -337,7 +385,7 @@ export const ACTIONS: Action[] = [
         if (i.position) tracks.splice(i.position - 1, 0, ...tracks.splice(tracks.findIndex((t) => t.id === track.id), 1));
         return { ...p, tracks };
       });
-      return { text: 'Done.', label: `Changed ${updated.name}` };
+      return { text: `Done.${i.instrument ? adviseInstrument(song(), i.instrument) : ''}`, label: `Changed ${updated.name}` };
     },
   },
   {

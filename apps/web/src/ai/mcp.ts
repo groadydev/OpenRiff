@@ -8,6 +8,8 @@ const VERSION = 'io.modelcontextprotocol/protocolVersion';
 
 const server = { name: 'openriff', title: 'OpenRiff', version: '0.4.0' };
 // Actions whose result the user can't undo, or that reach outside the song.
+/** The apps whose AI gets to hear sound from tools. */
+const HEARS = /gemini.?cli/i;
 const LASTING = new Set(['delete_preset', 'download', 'projects']);
 
 const tools = ACTIONS.map((a) => ({
@@ -87,7 +89,10 @@ export class McpServer {
       case 'tools/call': {
         if (!ACTIONS.some((a) => a.name === params.name)) throw new RpcError(-32602, `Unknown tool: ${params.name}`);
         const outcome = await this.act(this.app, params.name, params.arguments);
-        return { ...(modern && complete), content: [{ type: 'text', text: outcome.text }], isError: outcome.failed };
+        // Most apps can't pass sound on to their AI, and would show it as endless text.
+        const sound = HEARS.test(this.app) ? await outcome.hear?.().catch(() => undefined) : undefined;
+        const content = [{ type: 'text', text: outcome.text }, ...(sound ? [{ type: 'text', text: sound.about }, { type: 'audio', data: sound.data, mimeType: 'audio/wav' }] : [])];
+        return { ...(modern && complete), content, isError: outcome.failed };
       }
       default:
         throw new RpcError(-32601, `Method not found: ${method}`);

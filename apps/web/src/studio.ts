@@ -1043,8 +1043,18 @@ class Studio {
   // --- Mixing and mastering --------------------------------------------------
 
   /** Measures how a project sounds. */
-  listen(project: Project): Promise<Analysis> {
-    return this.render(project, 0, projectEnd(project), 1).then(analyzeAside);
+  listen(project: Project, startBeat = 0, endBeat = projectEnd(project)): Promise<Analysis> {
+    return this.render(project, startBeat, endBeat, 1).then(analyzeAside);
+  }
+
+  /** Gives the sound of a part of a project. */
+  bounce(project: Project, startBeat: number, endBeat: number): Promise<SampleData> {
+    return this.render(project, startBeat, endBeat, 1);
+  }
+
+  /** Measures how loud each track is by itself, in the mix. */
+  listenToEach(project: Project, tracks: Track[]): Promise<Analysis[]> {
+    return inTurns(tracks, (t) => this.listen({ ...project, master: undefined, tracks: [{ ...t, soloed: false }] }));
   }
 
   /** Sets every track's volume, position and effects from what it is and how it sounds. */
